@@ -152,3 +152,128 @@
 .surface-toggles label { display: inline-flex; align-items: center; gap: 6px; color: #587081; font-size: .67rem; cursor: pointer; }
 .surface-toggles input { accent-color: #347e91; }
 .legend-solvus { background: #9e8bc5; }
+
+
+/* v0.3.1 — encuadre automático y lectura nítida de los campos de fase. */
+.canvas-stage-3d {
+  min-height: 510px;
+  height: 510px;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 50% 48%, #244d65 0%, #18364d 58%, #102638 100%);
+}
+#ternary-3d-canvas {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  display: block;
+  margin: 0 auto;
+}
+.canvas-legend-overlay {
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  max-width: calc(100% - 24px);
+  gap: 8px 13px;
+  padding: 8px 10px;
+  font-size: .65rem;
+  backdrop-filter: blur(8px);
+}
+.canvas-instructions {
+  justify-content: center;
+  gap: 8px 22px;
+}
+#ternary-slice-canvas {
+  height: 340px;
+  background: #f7fafc;
+}
+.phase-legend-section {
+  display: grid;
+  gap: 12px;
+  padding: 17px 20px;
+}
+.phase-region-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 15px;
+}
+.phase-region-heading > div {
+  display: grid;
+  gap: 3px;
+}
+.phase-region-heading strong {
+  color: #244258;
+  font-size: .78rem;
+}
+.phase-region-heading small,
+.phase-region-caption {
+  color: #718492;
+  font-size: .65rem;
+}
+.phase-region-caption {
+  padding: 5px 8px;
+  border: 1px solid #dce6ec;
+  border-radius: 999px;
+  background: #f6f9fb;
+  font-variant-numeric: tabular-nums;
+}
+.phase-region-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 17px;
+}
+.phase-region-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 25px;
+  color: #405b6d;
+  font-size: .72rem;
+  font-weight: 700;
+}
+.phase-region-swatch {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  border: 1px solid rgba(20, 43, 59, .45);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.24);
+}
+@media (max-width: 760px) {
+  .canvas-stage-3d {
+    min-height: 460px;
+    height: 460px;
+  }
+  #ternary-3d-canvas { height: 100%; }
+  #ternary-slice-canvas { height: 330px; }
+}
+@media (max-width: 580px) {
+  .canvas-stage-3d {
+    min-height: 390px;
+    height: 390px;
+  }
+  .canvas-legend-overlay {
+    top: 8px;
+    left: 8px;
+    gap: 6px 9px;
+    font-size: .56rem;
+  }
+  #ternary-slice-canvas { height: 310px; }
+  .phase-legend-section { padding: 15px; }
+  .phase-region-items { gap: 8px 12px; }
+  .phase-region-item { font-size: .67rem; }
+}
+.phase-legend-section > .phase-region-heading {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.phase-legend-section > .phase-region-items {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+}
