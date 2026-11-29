@@ -1,16 +1,18 @@
-# Historial de cambios
+# Registro de cambios
 
-## 0.3.0 — Laboratorio de Diagramas de Fase
+## 0.3.1 — Claridad visual y encuadre
 
-- Nueva ruta `/herramientas/diagramas-de-fase/`.
-- Prisma ternario A–B–C con proyección 3D interactiva, rotación y zoom.
-- Superficies ilustrativas liquidus, solidus y solvus.
-- Corte isotérmico horizontal sincronizado con una vista triangular 2D seleccionable.
-- Modelos genéricos de solubilidad sólida completa, parcial y muy limitada.
-- Recorridos de calentamiento/fusión y enfriamiento/solidificación.
-- Estado de fases, temperaturas liquidus/solidus y fracción sólida interpolada de forma didáctica.
-- Sección microestructural 2D esquemática de granos y líquido residual.
-- Acceso desde la navegación principal y la portada.
-- Prueba automatizada `npm run validate:ternary`.
+- Ajuste automático de cámara según las dimensiones visibles del prisma y el ángulo de observación.
+- Centrado del diagrama en el lienzo y márgenes de seguridad para evitar recortes.
+- Superficies liquidus y solidus con mayor contraste y curvas de nivel composicionales.
+- Superficies solvus con rellenos y bordes más definidos.
+- Campos del corte isotérmico con paleta categórica de mayor contraste.
+- Trazado explícito de las fronteras entre regiones de distinta combinación de fases.
+- Leyenda dinámica que muestra únicamente las regiones presentes a la temperatura seleccionada.
+- Ajustes de tamaño y distribución para pantallas pequeñas.
 
-**Alcance:** este módulo es un prototipo geométrico y pedagógico. No usa datos CALPHAD ni predice una aleación real o una microestructura física.
+## 0.3.0
+
+- Primera versión del Laboratorio de Diagramas de Fase con modelos ternarios genéricos A–B–C.
+- Prisma tridimensional, superficies esquemáticas, plano isotérmico, corte 2D y microestructura ilustrativa.
+- Controles de composición, calentamiento y enfriamiento.

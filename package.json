@@ -26,5 +26,5 @@
     "validate:ternary": "node scripts/validar-modelo-ternario.mjs"
   },
   "type": "module",
-  "version": "0.3.0"
+  "version": "0.3.1"
 }
