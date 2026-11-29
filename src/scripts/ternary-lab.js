@@ -1,20 +1,15 @@
+import { createTernary3DView } from './ternary-3d-view.js';
+
 import {
   TEMPERATURE_MIN,
   TEMPERATURE_MAX,
-  TEMPERATURE_SPAN,
-  VOLUME_HEIGHT,
   TERNARY_MODELS,
   PHASE_COLORS,
   clamp,
   normalizeComposition,
   liquidusTemperature,
   solidusTemperature,
-  phaseState,
-  phaseColor,
-  terminalSolvusThreshold,
-  compositionToWorld,
-  temperatureToHeight,
-  sampleTriangle
+  phaseState
 } from './ternary-model.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,10 +22,12 @@ export function initTernaryLab() {
   const view3d = $('ternary-3d-canvas');
   const sliceCanvas = $('ternary-slice-canvas');
   const microCanvas = $('microstructure-canvas');
-  const viewCtx = view3d?.getContext('2d');
   const sliceCtx = sliceCanvas?.getContext('2d');
   const microCtx = microCanvas?.getContext('2d');
-  if (!viewCtx || !sliceCtx || !microCtx) return;
+  if (!view3d || !sliceCtx || !microCtx) return;
+  // El prisma usa WebGL real (Three.js); los cortes 2D y la microestructura
+  // didáctica conservan sus lienzos Canvas 2D independientes.
+  const threeView = createTernary3DView(view3d);
 
   const state = {
     model: 'partial',
@@ -40,33 +37,11 @@ export function initTernaryLab() {
     speed: 32,
     playing: false,
     lastFrame: 0,
-    yaw: -0.62,
-    pitch: 0.58,
-    zoom: 1,
     showLiquidus: true,
     showSolidus: true,
     showSolvus: true,
-    dragging: false,
-    lastPointer: null,
-    width3d: 760,
-    height3d: 510
+    showPhaseVolumes: true
   };
-
-  const canvasColors = {
-    ink: '#e8eff5',
-    muted: '#a9bdcc',
-    grid: 'rgba(204,222,235,.18)',
-    liquidus: 'rgba(239,190,118,.70)',
-    solidus: 'rgba(95,184,179,.75)',
-    slice: 'rgba(91,154,192,.16)',
-    edge: 'rgba(225,237,245,.78)'
-  };
-
-  const triangleVertices = [
-    { x: -1, y: 0, z: -0.58, name: 'A' },
-    { x: 1, y: 0, z: -0.58, name: 'B' },
-    { x: 0, y: 0, z: 1.16, name: 'C' }
-  ];
 
   function currentState() {
     return phaseState(state.model, state.composition, state.temperature);
@@ -74,8 +49,8 @@ export function initTernaryLab() {
 
   function resizeCanvas(canvas, ctx, targetHeight) {
     const rect = canvas.getBoundingClientRect();
-    const width = Math.max(320, Math.round(rect.width));
-    const height = targetHeight ?? Math.round(rect.height || 320);
+    const width = Math.max(1, Math.round(rect.width || 320));
+    const height = Math.max(1, Math.round(rect.height || targetHeight || 320));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const pixelWidth = Math.round(width * dpr);
     const pixelHeight = Math.round(height * dpr);
@@ -85,24 +60,6 @@ export function initTernaryLab() {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { width, height };
-  }
-
-  function project(point) {
-    const cy = Math.cos(state.yaw);
-    const sy = Math.sin(state.yaw);
-    const cp = Math.cos(state.pitch);
-    const sp = Math.sin(state.pitch);
-    const xr = point.x * cy - point.z * sy;
-    const zr = point.x * sy + point.z * cy;
-    const yr = point.y * cp - zr * sp;
-    const depth = point.y * sp + zr * cp;
-    const perspective = 1 / (1 + depth * 0.105);
-    const baseScale = Math.min(state.width3d * 0.335, state.height3d * 0.68) * state.zoom;
-    return {
-      x: state.width3d * 0.51 + xr * baseScale * perspective,
-      y: state.height3d * 0.56 - yr * baseScale * perspective,
-      depth
-    };
   }
 
   function drawPolygon(ctx, points, fill, stroke = null, lineWidth = 1) {
@@ -115,193 +72,100 @@ export function initTernaryLab() {
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth; ctx.stroke(); }
   }
 
-  function projectedTriangle(tri, getHeight) {
-    return tri.map((composition) => project(compositionToWorld(composition, temperatureToHeight(getHeight(composition)))));
+  function phaseHexToRgba(hex, alpha = 1) {
+    const value = hex.replace('#', '');
+    const r = parseInt(value.slice(0, 2), 16);
+    const g = parseInt(value.slice(2, 4), 16);
+    const b = parseInt(value.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
 
-  function drawSurface(ctx, modelId, kind) {
-    const triangles = sampleTriangle(14, (compositionTri) => {
-      const projected = projectedTriangle(compositionTri, (comp) => kind === 'liquidus'
-        ? liquidusTemperature(modelId, comp)
-        : solidusTemperature(modelId, comp));
-      return { points: projected, depth: projected.reduce((sum, p) => sum + p.depth, 0) / 3 };
-    });
-    triangles.sort((a, b) => a.depth - b.depth);
-    const fill = kind === 'liquidus' ? 'rgba(228,174,104,.19)' : 'rgba(76,166,163,.17)';
-    const stroke = kind === 'liquidus' ? 'rgba(244,199,139,.25)' : 'rgba(132,211,197,.24)';
-    for (const tri of triangles) drawPolygon(ctx, tri.points, fill, stroke, 0.65);
+  function latticeEdgeKey(a, b) {
+    const first = `${a[0]},${a[1]}`;
+    const second = `${b[0]},${b[1]}`;
+    return first < second ? `${first}|${second}` : `${second}|${first}`;
+  }
 
-    // Malla de líneas composicionales sobre la superficie.
-    const n = 14;
+  function buildPhaseMesh(subdivisions, pointMapper) {
+    const n = subdivisions;
+    const triangles = [];
+    const edges = new Map();
+    const regions = new Map();
+
+    function addTriangle(gridVertices) {
+      const compositions = gridVertices.map(([i, j]) => normalizeComposition(n - i - j, i, j));
+      const center = normalizeComposition(
+        compositions.reduce((sum, value) => sum + value[0], 0),
+        compositions.reduce((sum, value) => sum + value[1], 0),
+        compositions.reduce((sum, value) => sum + value[2], 0)
+      );
+      const equilibrium = phaseState(state.model, center, state.temperature);
+      const key = ['L', 'α', 'β', 'γ'].filter((phase) => equilibrium.phases.includes(phase)).join('+');
+      const color = PHASE_COLORS[key] ?? '#8c98a5';
+      const points = compositions.map(pointMapper);
+      triangles.push({ points, key, color, depth: points.reduce((sum, point) => sum + (point.depth ?? 0), 0) / 3 });
+      const region = regions.get(key) ?? {
+        key, color, label: key.split('+').join(' + '),
+        count: 0, sumX: 0, sumY: 0
+      };
+      region.count += 1;
+      region.sumX += points.reduce((sum, point) => sum + point.x, 0) / 3;
+      region.sumY += points.reduce((sum, point) => sum + point.y, 0) / 3;
+      region.x = region.sumX / region.count;
+      region.y = region.sumY / region.count;
+      regions.set(key, region);
+
+      for (let index = 0; index < 3; index += 1) {
+        const next = (index + 1) % 3;
+        const edgeKey = latticeEdgeKey(gridVertices[index], gridVertices[next]);
+        if (!edges.has(edgeKey)) edges.set(edgeKey, []);
+        edges.get(edgeKey).push({ key, start: points[index], end: points[next] });
+      }
+    }
+
+    for (let i = 0; i < n; i += 1) {
+      for (let j = 0; j < n - i; j += 1) {
+        addTriangle([[i, j], [i + 1, j], [i, j + 1]]);
+        if (i + j < n - 1) addTriangle([[i + 1, j], [i + 1, j + 1], [i, j + 1]]);
+      }
+    }
+    return { triangles, edges, regions };
+  }
+
+  function drawPhaseMesh(ctx, mesh, { opacity = 1, boundaryColor = 'rgba(22,43,59,.78)', boundaryWidth = 1.3 } = {}) {
+    const ordered = [...mesh.triangles].sort((a, b) => a.depth - b.depth);
+    for (const triangle of ordered) {
+      drawPolygon(ctx, triangle.points, phaseHexToRgba(triangle.color, opacity));
+    }
+
+    ctx.save();
     ctx.beginPath();
-    ctx.strokeStyle = kind === 'liquidus' ? 'rgba(245,207,157,.28)' : 'rgba(151,218,206,.24)';
-    ctx.lineWidth = 0.7;
-    for (let i = 0; i <= n; i += 2) {
-      for (let j = 0; j <= n - i; j += 2) {
-        const comp = normalizeComposition(n - i - j, i, j);
-        const point = project(compositionToWorld(comp, temperatureToHeight(kind === 'liquidus'
-          ? liquidusTemperature(modelId, comp)
-          : solidusTemperature(modelId, comp))));
-        ctx.moveTo(point.x - 2, point.y);
-        ctx.lineTo(point.x + 2, point.y);
+    ctx.strokeStyle = boundaryColor;
+    ctx.lineWidth = boundaryWidth;
+    ctx.lineJoin = 'round';
+    for (const edgeRecords of mesh.edges.values()) {
+      if (edgeRecords.length < 2) continue;
+      const firstKey = edgeRecords[0].key;
+      if (edgeRecords.some((record) => record.key !== firstKey)) {
+        const { start, end } = edgeRecords[0];
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(end.x, end.y);
       }
     }
     ctx.stroke();
-  }
-
-  function solvusLineCompositions(phase, threshold) {
-    if (phase === 'α') return [[threshold, 1 - threshold, 0], [threshold, 0, 1 - threshold]];
-    if (phase === 'β') return [[1 - threshold, threshold, 0], [0, threshold, 1 - threshold]];
-    return [[1 - threshold, 0, threshold], [0, 1 - threshold, threshold]];
-  }
-
-  function drawSolvusSurfaces(ctx, modelId) {
-    if (modelId === 'complete') return;
-    const model = TERNARY_MODELS[modelId];
-    const endTemperature = model.baseLiquidus - model.mushyRange - 22;
-    const levels = 12;
-    const phases = [
-      { label: 'α', color: 'rgba(86,164,179,.20)' },
-      { label: 'β', color: 'rgba(159,132,202,.19)' },
-      { label: 'γ', color: 'rgba(207,139,99,.19)' }
-    ];
-
-    for (const phase of phases) {
-      const bands = [];
-      for (let i = 0; i <= levels; i += 1) {
-        const temperature = TEMPERATURE_MIN + (endTemperature - TEMPERATURE_MIN) * (i / levels);
-        const threshold = terminalSolvusThreshold(modelId, temperature);
-        const endpoints = solvusLineCompositions(phase.label, threshold);
-        bands.push(endpoints.map((comp) => project(compositionToWorld(comp, temperatureToHeight(temperature)))));
-      }
-      for (let i = 0; i < bands.length - 1; i += 1) {
-        const quad = [bands[i][0], bands[i][1], bands[i + 1][1], bands[i + 1][0]];
-        drawPolygon(ctx, quad, phase.color, phase.color.replace(/,\.[0-9]+\)/, ',.58)'), 0.75);
-      }
-      const mid = bands[Math.floor(bands.length * 0.68)];
-      if (mid) {
-        const center = { x: (mid[0].x + mid[1].x) / 2, y: (mid[0].y + mid[1].y) / 2 };
-        ctx.save();
-        ctx.font = '700 9px system-ui, sans-serif';
-        ctx.fillStyle = phase.label === 'α' ? '#9ed3dc' : phase.label === 'β' ? '#c5b5e5' : '#e1b18e';
-        ctx.fillText(`SOLVUS ${phase.label}`, center.x + 5, center.y - 5);
-        ctx.restore();
-      }
-    }
-  }
-
-  function sliceTrianglePoints(temp) {
-    const h = temperatureToHeight(temp);
-    return triangleVertices.map((vertex) => project({ ...vertex, y: h * VOLUME_HEIGHT }));
-  }
-
-  function drawSliceOnVolume(ctx) {
-    const h = temperatureToHeight(state.temperature);
-    const outline = triangleVertices.map((vertex) => project({ ...vertex, y: h * VOLUME_HEIGHT }));
-    drawPolygon(ctx, outline, canvasColors.slice, 'rgba(135,194,225,.9)', 1.5);
-
-    const triangles = sampleTriangle(10, (comps) => {
-      const points = comps.map((comp) => project(compositionToWorld(comp, h)));
-      const phase = phaseColor(state.model, [
-        (comps[0][0] + comps[1][0] + comps[2][0]) / 3,
-        (comps[0][1] + comps[1][1] + comps[2][1]) / 3,
-        (comps[0][2] + comps[1][2] + comps[2][2]) / 3
-      ], state.temperature);
-      return { points, phase, depth: points.reduce((sum, p) => sum + p.depth, 0) / 3 };
-    });
-    triangles.sort((a, b) => a.depth - b.depth);
-    for (const tri of triangles) drawPolygon(ctx, tri.points, `${tri.phase}cc`, 'rgba(237,246,250,.20)', 0.55);
-
-    // Borde del plano de corte y marcador de composición seleccionada.
-    drawPolygon(ctx, outline, null, 'rgba(212,235,247,.95)', 2.1);
-    const selected = project(compositionToWorld(state.composition, h));
-    const bottom = project(compositionToWorld(state.composition, 0));
-    ctx.save();
-    ctx.setLineDash([4, 5]);
-    ctx.strokeStyle = 'rgba(244,220,176,.85)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(bottom.x, bottom.y); ctx.lineTo(selected.x, selected.y); ctx.stroke();
     ctx.restore();
-    ctx.beginPath(); ctx.arc(selected.x, selected.y, 6, 0, Math.PI * 2);
-    ctx.fillStyle = '#fff2d6'; ctx.fill(); ctx.strokeStyle = '#815d3e'; ctx.lineWidth = 2; ctx.stroke();
   }
 
   function draw3D() {
-    const dims = resizeCanvas(view3d, viewCtx, 510);
-    state.width3d = dims.width;
-    state.height3d = dims.height;
-    const ctx = viewCtx;
-    ctx.clearRect(0, 0, dims.width, dims.height);
-    const bg = ctx.createLinearGradient(0, 0, dims.width, dims.height);
-    bg.addColorStop(0, '#122a3d');
-    bg.addColorStop(1, '#1b3c53');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, dims.width, dims.height);
-
-    // Plano de base y caras transparentes del prisma.
-    const bottom = triangleVertices.map((vertex) => project(vertex));
-    const top = triangleVertices.map((vertex) => project({ ...vertex, y: VOLUME_HEIGHT }));
-    drawPolygon(ctx, [bottom[0], bottom[1], top[1], top[0]], 'rgba(159,190,207,.07)', 'rgba(205,226,237,.18)', 1);
-    drawPolygon(ctx, [bottom[1], bottom[2], top[2], top[1]], 'rgba(159,190,207,.05)', 'rgba(205,226,237,.15)', 1);
-    drawPolygon(ctx, [bottom[2], bottom[0], top[0], top[2]], 'rgba(159,190,207,.07)', 'rgba(205,226,237,.15)', 1);
-    drawPolygon(ctx, bottom, 'rgba(180,203,217,.07)', 'rgba(225,238,245,.42)', 1.2);
-    drawPolygon(ctx, top, 'rgba(180,203,217,.025)', 'rgba(225,238,245,.28)', 1);
-
-    // Superficies ilustrativas de liquidus y solidus.
-    if (state.showLiquidus) drawSurface(ctx, state.model, 'liquidus');
-    if (state.showSolidus) drawSurface(ctx, state.model, 'solidus');
-    if (state.showSolvus) drawSolvusSurfaces(ctx, state.model);
-
-    // Plano isotérmico.
-    drawSliceOnVolume(ctx);
-
-    // Aristas verticales y ejes de referencia.
-    ctx.strokeStyle = canvasColors.edge;
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 3; i += 1) {
-      ctx.beginPath(); ctx.moveTo(bottom[i].x, bottom[i].y); ctx.lineTo(top[i].x, top[i].y); ctx.stroke();
-    }
-    drawPolygon(ctx, bottom, null, 'rgba(230,240,246,.86)', 1.4);
-    drawPolygon(ctx, top, null, 'rgba(230,240,246,.62)', 1.25);
-
-    // Marcas de temperatura junto a la arista A.
-    const axisStart = project(triangleVertices[0]);
-    const axisEnd = project({ ...triangleVertices[0], y: VOLUME_HEIGHT });
-    ctx.save();
-    ctx.strokeStyle = 'rgba(220,233,241,.55)';
-    ctx.fillStyle = '#c9d8e2';
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.textAlign = 'right';
-    for (const temp of [300, 600, 900, 1200, 1500]) {
-      const p = project({ ...triangleVertices[0], y: temperatureToHeight(temp) * VOLUME_HEIGHT });
-      ctx.beginPath(); ctx.moveTo(p.x - 5, p.y); ctx.lineTo(p.x + 5, p.y); ctx.stroke();
-      ctx.fillText(`${temp}°`, p.x - 8, p.y + 3);
-    }
-    ctx.restore();
-
-    // Etiquetas de componentes en la base.
-    const labels = [
-      { p: bottom[0], name: 'A', dx: -18, dy: 17 },
-      { p: bottom[1], name: 'B', dx: 17, dy: 17 },
-      { p: bottom[2], name: 'C', dx: 0, dy: -14 }
-    ];
-    ctx.font = '700 13px system-ui, sans-serif';
-    ctx.fillStyle = '#f1f6f9';
-    ctx.textAlign = 'center';
-    for (const item of labels) ctx.fillText(item.name, item.p.x + item.dx, item.p.y + item.dy);
-    ctx.fillStyle = '#b9ccd9';
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('T', axisEnd.x - 20, axisEnd.y - 8);
-
-    // Rótulos de las superficies.
-    const liqLabel = project(compositionToWorld([0.18, 0.38, 0.44], temperatureToHeight(liquidusTemperature(state.model, [0.18, 0.38, 0.44]))));
-    const solLabel = project(compositionToWorld([0.18, 0.38, 0.44], temperatureToHeight(solidusTemperature(state.model, [0.18, 0.38, 0.44]))));
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.fillStyle = '#f3c98d'; ctx.fillText('LIQUIDUS', liqLabel.x + 7, liqLabel.y - 5);
-    ctx.fillStyle = '#9bddd0'; ctx.fillText('SOLIDUS', solLabel.x + 7, solLabel.y + 12);
-    ctx.fillStyle = '#d7e3eb';
-    ctx.textAlign = 'left';
-    ctx.fillText('Arrastra para rotar · rueda para acercar', 15, dims.height - 16);
+    threeView.update({
+      modelId: state.model,
+      temperature: state.temperature,
+      composition: state.composition,
+      showLiquidus: state.showLiquidus,
+      showSolidus: state.showSolidus,
+      showSolvus: state.showSolvus,
+      showPhaseVolumes: state.showPhaseVolumes
+    });
   }
 
   function triangleLayout(width, height) {
@@ -338,59 +202,104 @@ export function initTernaryLab() {
     return normalizeComposition(Math.max(0, a), Math.max(0, b), Math.max(0, c));
   }
 
+  function drawRegionLegend(regions) {
+    const container = $('phase-region-items');
+    const caption = $('phase-region-caption');
+    if (!container) return;
+    const ordered = [...regions.values()].sort((a, b) => a.label.localeCompare(b.label, 'es'));
+    container.replaceChildren();
+    for (const region of ordered) {
+      const item = document.createElement('span');
+      item.className = 'phase-region-item';
+      const swatch = document.createElement('i');
+      swatch.className = 'phase-region-swatch';
+      swatch.style.backgroundColor = region.color;
+      const label = document.createElement('span');
+      label.textContent = region.label;
+      item.append(swatch, label);
+      container.append(item);
+    }
+    if (caption) caption.textContent = `${ordered.length} ${ordered.length === 1 ? 'región identificada' : 'regiones identificadas'} · ${Math.round(state.temperature)} °C`;
+  }
+
+  function drawRegionLabels(ctx, regions, totalTriangles) {
+    const minimumCount = Math.max(24, Math.round(totalTriangles * 0.04));
+    const labels = [...regions.values()].filter((region) => region.count >= minimumCount);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 10px system-ui, sans-serif';
+    for (const region of labels) {
+      const text = region.label;
+      const width = Math.ceil(ctx.measureText(text).width) + 14;
+      const height = 22;
+      ctx.fillStyle = 'rgba(255,255,255,.88)';
+      ctx.strokeStyle = 'rgba(26,48,65,.32)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.roundRect(region.x - width / 2, region.y - height / 2, width, height, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1d394d';
+      ctx.fillText(text, region.x, region.y + 0.5);
+    }
+    ctx.restore();
+  }
+
   function draw2DSlice() {
     const dims = resizeCanvas(sliceCanvas, sliceCtx, 320);
     const ctx = sliceCtx;
     ctx.clearRect(0, 0, dims.width, dims.height);
-    ctx.fillStyle = '#f7fafc'; ctx.fillRect(0, 0, dims.width, dims.height);
+    const bg = ctx.createLinearGradient(0, 0, 0, dims.height);
+    bg.addColorStop(0, '#fbfdff');
+    bg.addColorStop(1, '#eef3f7');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, dims.width, dims.height);
+
     const tri = triangleLayout(dims.width, dims.height);
-    const n = 22;
-    const p = (i, j) => compTo2D([n - i - j, i, j], tri);
+    const mesh = buildPhaseMesh(34, (composition) => compTo2D(composition, tri));
+    drawPhaseMesh(ctx, mesh, {
+      opacity: 0.97,
+      boundaryColor: 'rgba(27, 48, 65, .86)',
+      boundaryWidth: 1.35
+    });
 
-    for (let i = 0; i < n; i += 1) {
-      for (let j = 0; j < n - i; j += 1) {
-        const comps1 = [
-          normalizeComposition(n - i - j, i, j),
-          normalizeComposition(n - i - j - 1, i + 1, j),
-          normalizeComposition(n - i - j - 1, i, j + 1)
-        ];
-        const center1 = normalizeComposition(
-          comps1.reduce((sum, c) => sum + c[0], 0),
-          comps1.reduce((sum, c) => sum + c[1], 0),
-          comps1.reduce((sum, c) => sum + c[2], 0)
-        );
-        const color1 = phaseColor(state.model, center1, state.temperature);
-        drawPolygon(ctx, [p(i, j), p(i + 1, j), p(i, j + 1)], color1, 'rgba(255,255,255,.35)', 0.5);
-
-        if (i + j < n - 1) {
-          const comps2 = [
-            normalizeComposition(n - i - j - 1, i + 1, j),
-            normalizeComposition(n - i - j - 2, i + 1, j + 1),
-            normalizeComposition(n - i - j - 1, i, j + 1)
-          ];
-          const center2 = normalizeComposition(
-            comps2.reduce((sum, c) => sum + c[0], 0),
-            comps2.reduce((sum, c) => sum + c[1], 0),
-            comps2.reduce((sum, c) => sum + c[2], 0)
-          );
-          drawPolygon(ctx, [p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)], phaseColor(state.model, center2, state.temperature), 'rgba(255,255,255,.35)', 0.5);
-        }
+    // Contorno exterior y guías de composición.
+    drawPolygon(ctx, [tri.A, tri.B, tri.C], null, '#203f55', 2.6);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(34, 62, 81, .20)';
+    ctx.lineWidth = 0.8;
+    ctx.setLineDash([3, 4]);
+    for (const fraction of [0.25, 0.5, 0.75]) {
+      const ab = compTo2D([fraction, 1 - fraction, 0], tri);
+      const ac = compTo2D([fraction, 0, 1 - fraction], tri);
+      const ba = compTo2D([1 - fraction, fraction, 0], tri);
+      const bc = compTo2D([0, fraction, 1 - fraction], tri);
+      const ca = compTo2D([1 - fraction, 0, fraction], tri);
+      const cb = compTo2D([0, 1 - fraction, fraction], tri);
+      for (const [from, to] of [[ab, ac], [ba, bc], [ca, cb]]) {
+        ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke();
       }
     }
+    ctx.restore();
+    drawRegionLabels(ctx, mesh.regions, mesh.triangles.length);
 
-    drawPolygon(ctx, [tri.A, tri.B, tri.C], null, '#304e63', 2);
-    ctx.font = '700 12px system-ui, sans-serif';
-    ctx.fillStyle = '#233d50';
+    // Vértices y etiquetas exteriores.
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.fillStyle = '#203d52';
     ctx.textAlign = 'center';
-    ctx.fillText('A', tri.A.x - 10, tri.A.y + 19);
-    ctx.fillText('B', tri.B.x + 10, tri.B.y + 19);
-    ctx.fillText('C', tri.C.x, tri.C.y - 10);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('A · 100 %', tri.A.x - 7, tri.A.y + 21);
+    ctx.fillText('B · 100 %', tri.B.x + 7, tri.B.y + 21);
+    ctx.fillText('C · 100 %', tri.C.x, tri.C.y - 15);
 
     const marker = compTo2D(state.composition, tri);
-    ctx.beginPath(); ctx.arc(marker.x, marker.y, 7, 0, Math.PI * 2);
-    ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#193b54'; ctx.lineWidth = 2.5; ctx.stroke();
-    ctx.beginPath(); ctx.arc(marker.x, marker.y, 2, 0, Math.PI * 2); ctx.fillStyle = '#193b54'; ctx.fill();
+    ctx.beginPath(); ctx.arc(marker.x, marker.y, 9, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.96)'; ctx.fill();
+    ctx.strokeStyle = '#17394f'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.beginPath(); ctx.arc(marker.x, marker.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#17394f'; ctx.fill();
 
+    drawRegionLegend(mesh.regions);
     sliceCanvas._triangle = tri;
     sliceCanvas._dimensions = dims;
   }
@@ -609,6 +518,7 @@ export function initTernaryLab() {
   $('show-liquidus').addEventListener('change', (event) => { state.showLiquidus = event.target.checked; draw3D(); });
   $('show-solidus').addEventListener('change', (event) => { state.showSolidus = event.target.checked; draw3D(); });
   $('show-solvus').addEventListener('change', (event) => { state.showSolvus = event.target.checked; draw3D(); });
+  $('show-phase-volumes').addEventListener('change', (event) => { state.showPhaseVolumes = event.target.checked; draw3D(); });
 
   $('speed-slider').addEventListener('input', (event) => {
     state.speed = Number(event.target.value);
@@ -669,10 +579,7 @@ export function initTernaryLab() {
   });
 
   $('reset-view').addEventListener('click', () => {
-    state.yaw = -0.62;
-    state.pitch = 0.58;
-    state.zoom = 1;
-    draw3D();
+    threeView.resetView();
   });
 
   sliceCanvas.addEventListener('click', (event) => {
@@ -682,39 +589,14 @@ export function initTernaryLab() {
     if (composition) setComposition(...composition);
   });
 
-  view3d.addEventListener('pointerdown', (event) => {
-    state.dragging = true;
-    state.lastPointer = { x: event.clientX, y: event.clientY };
-    view3d.setPointerCapture(event.pointerId);
-    view3d.classList.add('is-dragging');
-  });
-  view3d.addEventListener('pointermove', (event) => {
-    if (!state.dragging || !state.lastPointer) return;
-    const dx = event.clientX - state.lastPointer.x;
-    const dy = event.clientY - state.lastPointer.y;
-    state.yaw += dx * 0.008;
-    state.pitch = clamp(state.pitch + dy * 0.006, 0.18, 1.22);
-    state.lastPointer = { x: event.clientX, y: event.clientY };
-    draw3D();
-  });
-  const endDrag = () => {
-    state.dragging = false;
-    state.lastPointer = null;
-    view3d.classList.remove('is-dragging');
-  };
-  view3d.addEventListener('pointerup', endDrag);
-  view3d.addEventListener('pointercancel', endDrag);
-  view3d.addEventListener('wheel', (event) => {
-    event.preventDefault();
-    state.zoom = clamp(state.zoom * (event.deltaY < 0 ? 1.08 : 0.92), 0.66, 1.55);
-    draw3D();
-  }, { passive: false });
+  // La rotación, el paneo y el zoom del prisma los gestiona OrbitControls de Three.js.
 
   const resizeObserver = new ResizeObserver(() => renderAll());
   resizeObserver.observe(root);
   window.addEventListener('beforeunload', () => {
     stopPlayback();
     resizeObserver.disconnect();
+    threeView.dispose();
   }, { once: true });
 
   // Iniciar en un estado bifásico/pastoso para mostrar la funcionalidad del plano.
