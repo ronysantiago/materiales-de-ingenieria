@@ -277,3 +277,39 @@
   width: 100%;
   flex-wrap: wrap;
 }
+
+
+/* v0.3.2 — visor WebGL: escenario centrado, alto estable y sin recortes. */
+.canvas-stage-3d {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: clamp(470px, 56vw, 680px);
+  min-height: 470px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 44%, #244d65 0%, #18364d 58%, #102638 100%);
+  isolation: isolate;
+}
+#ternary-3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  outline: none;
+  touch-action: none;
+}
+#ternary-3d-canvas:focus-visible { outline: 2px solid #f1c276; outline-offset: -3px; }
+@media (max-width: 760px) {
+  .canvas-stage-3d { height: 490px; min-height: 490px; }
+}
+@media (max-width: 580px) {
+  .canvas-stage-3d { height: 420px; min-height: 420px; }
+}
+
+/* v0.3.2 — nueva capa volumétrica del campo de fases. */
+.legend-volume { background: #e4edf2; box-shadow: 0 0 0 1px rgba(15,35,50,.45); }
+.canvas-legend-overlay { max-width: calc(100% - 24px); }
+.canvas-instructions { flex-wrap: wrap; }
+#ternary-3d-canvas { cursor: grab; }
+#ternary-3d-canvas:active { cursor: grabbing; }
