@@ -1,6 +1,6 @@
 # Laboratorio de Diagramas de Fase
 
-**Versión del prototipo:** 0.3.0
+**Versión del prototipo:** 0.3.1
 
 ## Propósito
 
@@ -44,6 +44,14 @@ El mosaico de celdas tipo Voronoi es ilustrativo. Su objetivo es ayudar a distin
 - No interpretar la velocidad del control como una velocidad experimental de enfriamiento.
 - No interpretar el mosaico como micrografía predicha.
 - No inferir topologías invariantes de equilibrio solo por elegir "completa", "parcial" o "muy limitada".
+
+## Mejoras visuales de la versión 0.3.1
+
+- La cámara calcula un encuadre a partir de los ocho vértices del prisma y centra el volumen dentro del canvas. El encuadre se recalcula al rotar y redimensionar la vista.
+- Las superficies liquidus y solidus tienen mayor contraste y curvas de nivel composicionales que ayudan a leer su curvatura.
+- Las superficies solvus muestran bordes más visibles.
+- El plano isotérmico se divide en regiones categóricas coloreadas según la combinación de fases que presenta cada composición a la temperatura seleccionada.
+- Las fronteras entre campos se trazan como líneas independientes; el corte 2D incluye etiquetas y una leyenda dinámica de las regiones presentes.
 
 ## Evolución prevista
 
