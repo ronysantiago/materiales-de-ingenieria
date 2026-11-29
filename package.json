@@ -6,7 +6,8 @@
     "mermaid": "12.3.0",
     "rehype-katex": "7.0.1",
     "remark-math": "6.0.0",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "three": "0.187.0"
   },
   "description": "Portal académico de Materiales de Ingeniería — Universidad de Los Andes",
   "engines": {
@@ -26,5 +27,5 @@
     "validate:ternary": "node scripts/validar-modelo-ternario.mjs"
   },
   "type": "module",
-  "version": "0.3.1"
+  "version": "0.3.2"
 }

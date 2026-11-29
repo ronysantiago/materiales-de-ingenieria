@@ -1,0 +1,29 @@
+PARCHE v0.3.2 — LABORATORIO DE DIAGRAMAS DE FASE
+
+1. Descomprime este ZIP.
+2. En GitHub abre el repositorio materiales-de-ingenieria.
+3. Sube el contenido del ZIP a la RAÍZ del repositorio (Add file > Upload files).
+4. Reemplaza los archivos existentes cuando coincidan las rutas.
+5. Añade el nuevo archivo src/scripts/ternary-3d-view.js.
+6. No borres ni reemplaces boveda/, scripts/sync-obsidian.mjs ni astro.config.mjs.
+7. Confirma los cambios en main.
+8. Vercel iniciará el despliegue automáticamente.
+
+Archivos reemplazados:
+- package.json
+- CHANGELOG.md
+- src/pages/herramientas/diagramas-de-fase/index.astro
+- src/scripts/ternary-lab.js
+- src/styles/ternary-lab.css
+
+Archivos nuevos:
+- src/scripts/ternary-3d-view.js
+- docs/MEJORA-3D-VOLUMENES-v0.3.2.md
+- LEEME-PARCHE-v0.3.2.txt
+
+IMPORTANTE:
+- Se añade three@0.187.0; Vercel la instalará con npm install.
+- No se requieren variables de entorno nuevas.
+- No subir node_modules.
+- No reemplazar toda la carpeta src; conserva los demás archivos del portal.
+- La bóveda y el sincronizador Obsidian quedan intactos.
