@@ -142,11 +142,15 @@ import '@styles/ternary-lab.css';
         </div>
       </section>
 
-      <section class="phase-legend-section" aria-label="Leyenda de fases">
-        <div><span class="phase-swatch swatch-liquid"></span><span>L · Líquido</span></div>
-        <div><span class="phase-swatch swatch-alpha"></span><span>α · Sólido terminal A</span></div>
-        <div><span class="phase-swatch swatch-beta"></span><span>β · Sólido terminal B</span></div>
-        <div><span class="phase-swatch swatch-gamma"></span><span>γ · Sólido terminal C</span></div>
+      <section class="phase-legend-section" aria-label="Leyenda dinámica de regiones de fase">
+        <div class="phase-region-heading">
+          <div>
+            <strong>Regiones presentes en el corte</strong>
+            <small>Los colores identifican cada campo de fase o coexistencia.</small>
+          </div>
+          <span id="phase-region-caption" class="phase-region-caption">Calculando regiones…</span>
+        </div>
+        <div id="phase-region-items" class="phase-region-items" aria-live="polite"></div>
       </section>
 
       <section class="lab-explanation-grid">
