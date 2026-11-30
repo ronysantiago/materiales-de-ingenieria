@@ -154,51 +154,45 @@
 .legend-solvus { background: #9e8bc5; }
 
 
-
-/* Escena WebGL: tamaño único, centrado y adaptable. */
+/* v0.3.1 — encuadre automático y lectura nítida de los campos de fase. */
 .canvas-stage-3d {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: clamp(500px, 54vw, 660px);
-  min-height: 500px;
-  overflow: hidden;
+  min-height: 510px;
+  height: 510px;
+  display: grid;
+  place-items: center;
   isolation: isolate;
-  background: radial-gradient(ellipse at 50% 44%, #244d65 0%, #18364d 58%, #102638 100%);
+  background: radial-gradient(ellipse at 50% 48%, #244d65 0%, #18364d 58%, #102638 100%);
 }
 #ternary-3d-canvas {
-  display: block;
   width: 100%;
   height: 100%;
   min-width: 0;
-  margin: 0;
-  outline: none;
-  touch-action: none;
-  cursor: grab;
+  display: block;
+  margin: 0 auto;
 }
-#ternary-3d-canvas:active { cursor: grabbing; }
-#ternary-3d-canvas.is-selecting-composition { cursor: crosshair; }
-#ternary-3d-canvas:focus-visible { outline: 2px solid #f1c276; outline-offset: -3px; }
 .canvas-legend-overlay {
   z-index: 2;
   top: 12px;
   left: 12px;
   max-width: calc(100% - 24px);
-  gap: 8px 12px;
+  gap: 8px 13px;
   padding: 8px 10px;
-  font-size: .62rem;
+  font-size: .65rem;
   backdrop-filter: blur(8px);
 }
-.canvas-instructions { justify-content: center; gap: 8px 20px; flex-wrap: wrap; }
-.legend-volume { background: #e4edf2; box-shadow: 0 0 0 1px rgba(15,35,50,.45); }
+.canvas-instructions {
+  justify-content: center;
+  gap: 8px 22px;
+}
 #ternary-slice-canvas {
   height: 340px;
   background: #f7fafc;
-  touch-action: none;
-  cursor: crosshair;
-  user-select: none;
 }
-.phase-legend-section { display: grid; gap: 12px; padding: 17px 20px; }
+.phase-legend-section {
+  display: grid;
+  gap: 12px;
+  padding: 17px 20px;
+}
 .phase-region-heading {
   display: flex;
   align-items: flex-start;
@@ -206,9 +200,19 @@
   flex-wrap: wrap;
   gap: 6px 15px;
 }
-.phase-region-heading > div { display: grid; gap: 3px; }
-.phase-region-heading strong { color: #244258; font-size: .78rem; }
-.phase-region-heading small, .phase-region-caption { color: #718492; font-size: .65rem; }
+.phase-region-heading > div {
+  display: grid;
+  gap: 3px;
+}
+.phase-region-heading strong {
+  color: #244258;
+  font-size: .78rem;
+}
+.phase-region-heading small,
+.phase-region-caption {
+  color: #718492;
+  font-size: .65rem;
+}
 .phase-region-caption {
   padding: 5px 8px;
   border: 1px solid #dce6ec;
@@ -216,7 +220,11 @@
   background: #f6f9fb;
   font-variant-numeric: tabular-nums;
 }
-.phase-region-items { display: flex; flex-wrap: wrap; gap: 9px 17px; }
+.phase-region-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 17px;
+}
 .phase-region-item {
   display: inline-flex;
   align-items: center;
@@ -230,72 +238,172 @@
   width: 13px;
   height: 13px;
   flex: 0 0 13px;
-  border: 1px solid rgba(20,43,59,.45);
+  border: 1px solid rgba(20, 43, 59, .45);
   border-radius: 4px;
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.24);
 }
-.phase-legend-section > .phase-region-heading,
-.phase-legend-section > .phase-region-items { display: flex; width: 100%; }
-.scene-selection-control {
-  position: absolute;
-  z-index: 4;
-  top: 12px;
-  right: 12px;
-  display: grid;
-  justify-items: end;
-  gap: 5px;
-  max-width: min(290px, calc(100% - 24px));
-}
-.scene-selection-button {
-  min-height: 36px;
-  padding: 8px 12px;
-  border: 1px solid rgba(223,238,246,.32);
-  border-radius: 9px;
-  color: #f6fbfd;
-  background: rgba(14,37,54,.88);
-  box-shadow: 0 4px 16px rgba(0,0,0,.18);
-  backdrop-filter: blur(8px);
-  font: inherit;
-  font-size: .66rem;
-  font-weight: 800;
-  cursor: pointer;
-}
-.scene-selection-button:hover { background: rgba(36,82,105,.96); }
-.scene-selection-button[aria-pressed="true"] {
-  color: #18364a;
-  border-color: #ffe1a0;
-  background: #ffe1a0;
-}
-#selection-mode-hint {
-  max-width: 260px;
-  padding: 5px 8px;
-  border: 1px solid rgba(220,235,243,.16);
-  border-radius: 7px;
-  color: #d5e5ed;
-  background: rgba(12,31,46,.72);
-  font-size: .57rem;
-  line-height: 1.35;
-  text-align: right;
-}
-@media (max-width: 1050px) {
-  .lab-workspace { grid-template-columns: minmax(0,1.2fr) minmax(285px,.85fr); }
-}
 @media (max-width: 760px) {
-  .canvas-stage-3d { height: 500px; min-height: 500px; }
-  .lab-workspace { grid-template-columns: 1fr; }
-  .side-visuals { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
+  .canvas-stage-3d {
+    min-height: 460px;
+    height: 460px;
+  }
+  #ternary-3d-canvas { height: 100%; }
   #ternary-slice-canvas { height: 330px; }
-  .canvas-instructions { justify-content: center; }
 }
 @media (max-width: 580px) {
-  .canvas-stage-3d { height: 430px; min-height: 430px; }
-  .canvas-legend-overlay { top: 8px; left: 8px; gap: 6px 9px; font-size: .54rem; max-width: calc(100% - 16px); }
-  .scene-selection-control { top: auto; right: 8px; bottom: 9px; max-width: 190px; }
-  .scene-selection-button { min-height: 32px; padding: 6px 8px; font-size: .58rem; }
-  #selection-mode-hint { font-size: .51rem; }
+  .canvas-stage-3d {
+    min-height: 390px;
+    height: 390px;
+  }
+  .canvas-legend-overlay {
+    top: 8px;
+    left: 8px;
+    gap: 6px 9px;
+    font-size: .56rem;
+  }
   #ternary-slice-canvas { height: 310px; }
   .phase-legend-section { padding: 15px; }
   .phase-region-items { gap: 8px 12px; }
   .phase-region-item { font-size: .67rem; }
-  .side-visuals { grid-template-columns: 1fr; }
+}
+.phase-legend-section > .phase-region-heading {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.phase-legend-section > .phase-region-items {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+
+/* v0.3.2 — visor WebGL: escenario centrado, alto estable y sin recortes. */
+.canvas-stage-3d {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: clamp(470px, 56vw, 680px);
+  min-height: 470px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 44%, #244d65 0%, #18364d 58%, #102638 100%);
+  isolation: isolate;
+}
+#ternary-3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  outline: none;
+  touch-action: none;
+}
+#ternary-3d-canvas:focus-visible { outline: 2px solid #f1c276; outline-offset: -3px; }
+@media (max-width: 760px) {
+  .canvas-stage-3d { height: 490px; min-height: 490px; }
+}
+@media (max-width: 580px) {
+  .canvas-stage-3d { height: 420px; min-height: 420px; }
+}
+
+/* v0.3.2 — nueva capa volumétrica del campo de fases. */
+.legend-volume { background: #e4edf2; box-shadow: 0 0 0 1px rgba(15,35,50,.45); }
+.canvas-legend-overlay { max-width: calc(100% - 24px); }
+.canvas-instructions { flex-wrap: wrap; }
+#ternary-3d-canvas { cursor: grab; }
+#ternary-3d-canvas:active { cursor: grabbing; }
+
+/* v0.6.0 — controles y lectura de los tres subdiagramas binarios AB, BC y CA. */
+.binary-edge-controls {
+  margin-top: 22px;
+  padding: 17px 18px 15px;
+  border: 1px solid #dce6ec;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #f8fbfd, #f1f6f8);
+}
+.binary-edge-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.binary-edge-heading h3 {
+  margin: 4px 0 5px;
+  color: #1e4056;
+  font-size: .95rem;
+}
+.binary-edge-heading p {
+  max-width: 690px;
+  margin: 0;
+  color: #718493;
+  font-size: .69rem;
+  line-height: 1.55;
+}
+.binary-edge-badge {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  color: #32677b;
+  border: 1px solid #d1e2e9;
+  border-radius: 999px;
+  background: #eaf3f6;
+  font-size: .62rem;
+  font-weight: 800;
+}
+.binary-edge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.binary-edge-grid .field-group {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid #e0e8ed;
+  border-radius: 10px;
+  background: #fff;
+}
+.binary-edge-grid .field-group small {
+  color: #81919c;
+  font-size: .61rem;
+}
+.binary-edge-note {
+  margin: 12px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid #b5a06b;
+  color: #778895;
+  font-size: .63rem;
+  line-height: 1.55;
+}
+@media (max-width: 760px) {
+  .binary-edge-grid { grid-template-columns: 1fr; }
+  .binary-edge-heading { flex-direction: column; }
+}
+
+/* v0.7.0 — un único modelo ternario coherente para AB, BC y CA. */
+.binary-edge-readonly .binary-edge-card {
+  display: flex;
+  min-height: 88px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid #dce6ec;
+  border-radius: 10px;
+  background: rgba(255,255,255,.86);
+}
+.binary-edge-readonly .binary-edge-card strong {
+  color: #214c65;
+  font-size: 1.05rem;
+  letter-spacing: .04em;
+}
+.binary-edge-readonly .binary-edge-card span {
+  color: #415f72;
+  font-size: .76rem;
+  font-weight: 750;
+}
+.binary-edge-readonly .binary-edge-card small {
+  color: #83929c;
+  font-size: .62rem;
 }
