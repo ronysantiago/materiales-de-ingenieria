@@ -28,6 +28,8 @@ export function initTernaryLab() {
   // El prisma usa WebGL real (Three.js); los cortes 2D y la microestructura
   // didáctica conservan sus lienzos Canvas 2D independientes.
   const threeView = createTernary3DView(view3d);
+  const selectCompositionButton = $('select-composition-mode');
+  const selectionModeHint = $('selection-mode-hint');
 
   const state = {
     model: 'partial',
@@ -490,6 +492,9 @@ export function initTernaryLab() {
     renderAll();
   }
 
+  // El visor 3D devuelve composiciones al arrastrar sobre la proyección del plano basal.
+  threeView.setCompositionChangeHandler((composition) => setComposition(...composition));
+
   function onCompositionSlider() {
     let a = Number($('composition-a-slider').value) / 100;
     let b = Number($('composition-b-slider').value) / 100;
@@ -582,14 +587,48 @@ export function initTernaryLab() {
     threeView.resetView();
   });
 
-  sliceCanvas.addEventListener('click', (event) => {
+  // Selección manual continua: el marcador puede arrastrarse dentro del triángulo 2D.
+  let slicePointerId = null;
+  function compositionAtSlicePointer(event) {
     const rect = sliceCanvas.getBoundingClientRect();
     const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    const composition = barycentricFrom2D(point, sliceCanvas._triangle ?? triangleLayout(rect.width, rect.height));
+    return barycentricFrom2D(point, sliceCanvas._triangle ?? triangleLayout(rect.width, rect.height));
+  }
+  sliceCanvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const composition = compositionAtSlicePointer(event);
+    if (!composition) return;
+    event.preventDefault();
+    slicePointerId = event.pointerId;
+    sliceCanvas.setPointerCapture?.(event.pointerId);
+    setComposition(...composition);
+  });
+  sliceCanvas.addEventListener('pointermove', (event) => {
+    if (slicePointerId !== event.pointerId) return;
+    event.preventDefault();
+    const composition = compositionAtSlicePointer(event);
     if (composition) setComposition(...composition);
   });
+  function endSlicePointer(event) {
+    if (slicePointerId !== event.pointerId) return;
+    slicePointerId = null;
+    if (sliceCanvas.hasPointerCapture?.(event.pointerId)) sliceCanvas.releasePointerCapture(event.pointerId);
+  }
+  sliceCanvas.addEventListener('pointerup', endSlicePointer);
+  sliceCanvas.addEventListener('pointercancel', endSlicePointer);
 
-  // La rotación, el paneo y el zoom del prisma los gestiona OrbitControls de Three.js.
+  // En la vista 3D se activa un modo específico para seleccionar sobre el plano basal;
+  // en el modo normal OrbitControls conserva la rotación, el paneo y el zoom.
+  if (selectCompositionButton) {
+    selectCompositionButton.addEventListener('click', () => {
+      const enabled = threeView.setSelectionMode(!threeView.isSelectionMode());
+      selectCompositionButton.setAttribute('aria-pressed', String(enabled));
+      selectCompositionButton.textContent = enabled ? 'Finalizar selección' : 'Seleccionar aleación en la base';
+      if (selectionModeHint) selectionModeHint.textContent = enabled
+        ? 'Arrastra dentro del triángulo basal para mover el punto de composición.'
+        : 'Activa la selección para mover la aleación sobre el plano basal.';
+    });
+  }
 
   const resizeObserver = new ResizeObserver(() => renderAll());
   resizeObserver.observe(root);

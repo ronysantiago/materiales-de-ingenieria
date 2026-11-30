@@ -35,21 +35,21 @@ export const TERNARY_MODELS = {
 };
 
 export const PHASE_COLORS = {
-  L: '#e8b96f',
-  α: '#4294a4',
-  β: '#9279bd',
-  γ: '#c27b54',
-  'α+β': '#7889b0',
-  'α+γ': '#8d987c',
-  'β+γ': '#b28a8d',
-  'α+β+γ': '#8d829c',
-  'L+α': '#b8a47a',
-  'L+β': '#b9a17f',
-  'L+γ': '#c49a70',
-  'L+α+β': '#ad9c91',
-  'L+α+γ': '#b6a080',
-  'L+β+γ': '#b89a84',
-  'L+α+β+γ': '#b09b81'
+  L: '#F0B43C',
+  α: '#269AA8',
+  β: '#8768C5',
+  γ: '#E1784E',
+  'α+β': '#4E79B9',
+  'α+γ': '#5E9B70',
+  'β+γ': '#B96491',
+  'α+β+γ': '#788493',
+  'L+α': '#D99D37',
+  'L+β': '#A986BD',
+  'L+γ': '#D97948',
+  'L+α+β': '#987D9E',
+  'L+α+γ': '#A08D4C',
+  'L+β+γ': '#A96D7D',
+  'L+α+β+γ': '#817B6D'
 };
 
 export function clamp(value, min, max) {
@@ -157,6 +157,17 @@ export function compositionToWorld(composition, normalizedTemperature = 0) {
     y: clamp(normalizedTemperature, 0, 1) * VOLUME_HEIGHT,
     z: -0.58 * (a + b) + 1.16 * c
   };
+}
+
+
+/** Convierte coordenadas X-Z del plano basal en composición A-B-C. */
+export function compositionFromBasalCoordinates(x, z, tolerance = 0.018) {
+  const c = (Number(z) + 0.58) / 1.74;
+  const remainder = 1 - c;
+  const b = (remainder + Number(x)) / 2;
+  const a = (remainder - Number(x)) / 2;
+  if (a < -tolerance || b < -tolerance || c < -tolerance || a > 1 + tolerance || b > 1 + tolerance || c > 1 + tolerance) return null;
+  return normalizeComposition(clamp(a, 0, 1), clamp(b, 0, 1), clamp(c, 0, 1));
 }
 
 export function temperatureToHeight(temperature) {

@@ -1,7 +1,7 @@
 /**
- * Visor WebGL 3D del Laboratorio de Diagramas de Fase.
- * Construye superficies y volúmenes esquemáticos a partir del modelo A-B-C.
- * No representa cálculos CALPHAD ni microestructura física real.
+ * Visor tridimensional del Laboratorio de Diagramas de Fase.
+ * Los campos son modelos geométricos didácticos A-B-C, no resultados CALPHAD.
+ * Three.js/WebGL: mallas, cámara orbital, corte isotérmico y selección composicional.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -16,13 +16,13 @@ import {
   solidusTemperature,
   phaseState,
   terminalSolvusThreshold,
-  temperatureToHeight
+  temperatureToHeight,
+  compositionFromBasalCoordinates
 } from './ternary-model.js';
 
-const COMP_SUBDIVISIONS = 28;
-const TEMP_LAYERS = 36;
+const COMPOSITION_SUBDIVISIONS = 24;
+const TEMPERATURE_LAYERS = 30;
 const PHASE_ORDER = ['L', 'α', 'β', 'γ'];
-
 const WORLD = {
   A: new THREE.Vector3(-1, 0, -0.58),
   B: new THREE.Vector3(1, 0, -0.58),
@@ -30,15 +30,18 @@ const WORLD = {
 };
 
 const PALETTE = {
-  liquidus: 0xf4bc68,
-  solidus: 0x67c8bc,
-  solvusAlpha: 0x43b8c4,
-  solvusBeta: 0xa88bdd,
-  solvusGamma: 0xe78d67,
-  interface: 0xdceaf1,
-  frame: 0xa9c4d4,
-  selected: 0xffdf8a
+  liquidus: 0xffc36e,
+  solidus: 0x54c6b6,
+  solvusAlpha: 0x43bdc9,
+  solvusBeta: 0xa88bdc,
+  solvusGamma: 0xe68a68,
+  interface: 0xeaf3f7,
+  frame: 0xc6dbe6,
+  selected: 0xffdf7d,
+  basal: 0x6da9c0
 };
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 function compositionToVector(composition, temperature) {
   const [a, b, c] = normalizeComposition(...composition);
@@ -55,113 +58,40 @@ function canonicalPhaseKey(phases) {
 }
 
 function phaseColor(key) {
-  return PHASE_COLORS[key] ?? '#8593a0';
+  return PHASE_COLORS[key] ?? '#8795a2';
 }
 
-function edgeKey(a, b) {
-  const first = `${a[0]},${a[1]}`;
-  const second = `${b[0]},${b[1]}`;
-  return first < second ? `${first}|${second}` : `${second}|${first}`;
+function colorNumber(key) {
+  return new THREE.Color(phaseColor(key));
 }
 
-function buildCompositionCells(subdivisions) {
-  const cells = [];
-  const edgeMap = new Map();
-  const compositionAt = ([i, j]) => normalizeComposition(subdivisions - i - j, i, j);
-
-  function addCell(gridVertices) {
-    const index = cells.length;
-    const compositions = gridVertices.map(compositionAt);
-    const center = normalizeComposition(
-      compositions.reduce((sum, comp) => sum + comp[0], 0),
-      compositions.reduce((sum, comp) => sum + comp[1], 0),
-      compositions.reduce((sum, comp) => sum + comp[2], 0)
-    );
-    const cell = { index, gridVertices, compositions, center, neighbors: [null, null, null] };
-    cells.push(cell);
-
-    for (let edge = 0; edge < 3; edge += 1) {
-      const next = (edge + 1) % 3;
-      const key = edgeKey(gridVertices[edge], gridVertices[next]);
-      const records = edgeMap.get(key) ?? [];
-      records.push({ cellIndex: index, edgeIndex: edge });
-      edgeMap.set(key, records);
-    }
-  }
-
-  for (let i = 0; i < subdivisions; i += 1) {
-    for (let j = 0; j < subdivisions - i; j += 1) {
-      addCell([[i, j], [i + 1, j], [i, j + 1]]);
-      if (i + j < subdivisions - 1) {
-        addCell([[i + 1, j], [i + 1, j + 1], [i, j + 1]]);
+function disposeGroup(group) {
+  while (group.children.length) {
+    const child = group.children[0];
+    group.remove(child);
+    child.traverse?.((object) => {
+      if (object.geometry) object.geometry.dispose();
+      if (object.material) {
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          if (material.map) material.map.dispose();
+          material.dispose();
+        }
       }
-    }
+    });
   }
-
-  for (const records of edgeMap.values()) {
-    if (records.length === 2) {
-      const [first, second] = records;
-      cells[first.cellIndex].neighbors[first.edgeIndex] = second.cellIndex;
-      cells[second.cellIndex].neighbors[second.edgeIndex] = first.cellIndex;
-    }
-  }
-  return cells;
 }
 
-function appendTriangle(target, a, b, c, offset = 0) {
-  const pa = a.clone();
-  const pb = b.clone();
-  const pc = c.clone();
-  if (offset !== 0) {
-    const normal = pb.clone().sub(pa).cross(pc.clone().sub(pa)).normalize();
-    pa.addScaledVector(normal, offset);
-    pb.addScaledVector(normal, offset);
-    pc.addScaledVector(normal, offset);
-  }
-  target.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z, pc.x, pc.y, pc.z);
-}
-
-function appendQuad(target, points, offset = 0) {
-  appendTriangle(target, points[0], points[1], points[2], offset);
-  appendTriangle(target, points[0], points[2], points[3], offset);
-}
-
-function makeGeometry(positionArray) {
+function makeIndexedGeometry(positions, indices) {
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positionArray, 3));
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
 }
 
-function makeLine(points, material) {
-  const geometry = new THREE.BufferGeometry().setFromPoints(points);
-  const line = new THREE.Line(geometry, material);
-  return line;
-}
-
-function makeTextSprite(text, color = '#edf5f8') {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 96;
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.font = '700 54px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0,0,0,.7)';
-  ctx.shadowBlur = 8;
-  ctx.fillStyle = color;
-  ctx.fillText(text, 128, 48);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(material);
-  sprite.scale.set(0.42, 0.16, 1);
-  return sprite;
-}
-
-function makeTriangleSurface(modelId, kind, subdivisions = 34) {
+function makeTriangleSurface(modelId, kind, subdivisions = 42) {
   const positions = [];
   const indices = [];
   const vertexIndex = new Map();
@@ -191,460 +121,541 @@ function makeTriangleSurface(modelId, kind, subdivisions = 34) {
       }
     }
   }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
-  return geometry;
+  return makeIndexedGeometry(positions, indices);
 }
 
-function makeSolvusGeometry(modelId, phase, temperatureSteps = 28) {
+function makeSolvusGeometry(modelId, phase, temperatureSteps = 42) {
   const positions = [];
   const indices = [];
-  const thresholdFor = (temperature) => terminalSolvusThreshold(modelId, temperature);
-  const endpointsFor = (label, threshold) => {
-    if (label === 'α') return [[threshold, 1 - threshold, 0], [threshold, 0, 1 - threshold]];
-    if (label === 'β') return [[1 - threshold, threshold, 0], [0, threshold, 1 - threshold]];
+  const model = TERNARY_MODELS[modelId] ?? TERNARY_MODELS.partial;
+  const start = TEMPERATURE_MIN + 1;
+  const end = Math.max(start + 1, model.baseLiquidus - model.mushyRange - 22);
+
+  const endpointsFor = (threshold) => {
+    if (phase === 'α') return [[threshold, 1 - threshold, 0], [threshold, 0, 1 - threshold]];
+    if (phase === 'β') return [[1 - threshold, threshold, 0], [0, threshold, 1 - threshold]];
     return [[1 - threshold, 0, threshold], [0, 1 - threshold, threshold]];
   };
-  const model = TERNARY_MODELS[modelId] ?? TERNARY_MODELS.partial;
-  const endTemperature = model.baseLiquidus - model.mushyRange - 22;
-  const start = TEMPERATURE_MIN + 1;
-  const end = Math.max(start + 1, endTemperature);
 
   for (let step = 0; step <= temperatureSteps; step += 1) {
     const temperature = start + (end - start) * step / temperatureSteps;
-    const threshold = thresholdFor(temperature);
-    const endpoints = endpointsFor(phase, threshold);
-    for (const composition of endpoints) {
-      const p = compositionToVector(composition, temperature);
-      positions.push(p.x, p.y, p.z);
+    const threshold = terminalSolvusThreshold(modelId, temperature);
+    for (const composition of endpointsFor(threshold)) {
+      const point = compositionToVector(composition, temperature);
+      positions.push(point.x, point.y, point.z);
     }
   }
   for (let step = 0; step < temperatureSteps; step += 1) {
     const a = step * 2;
-    const b = a + 1;
-    const c = a + 2;
-    const d = a + 3;
-    indices.push(a, b, c, b, d, c);
+    indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
   }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
+  return makeIndexedGeometry(positions, indices);
 }
 
+function buildCompositionGrid(subdivisions) {
+  const vertices = [];
+  const lookup = new Map();
+  const vertexId = (i, j) => {
+    const key = `${i},${j}`;
+    if (lookup.has(key)) return lookup.get(key);
+    const composition = normalizeComposition(subdivisions - i - j, i, j);
+    const id = vertices.length;
+    vertices.push({ id, i, j, composition });
+    lookup.set(key, id);
+    return id;
+  };
+  const triangles = [];
+  for (let i = 0; i < subdivisions; i += 1) {
+    for (let j = 0; j < subdivisions - i; j += 1) {
+      triangles.push([vertexId(i, j), vertexId(i + 1, j), vertexId(i, j + 1)]);
+      if (i + j < subdivisions - 1) {
+        triangles.push([vertexId(i + 1, j), vertexId(i + 1, j + 1), vertexId(i, j + 1)]);
+      }
+    }
+  }
+  return { vertices, triangles };
+}
+
+function faceKey(ids) {
+  return [...ids].sort((a, b) => a - b).join(':');
+}
+
+function orientedFace(faceIds, tetraCenter, worldVertices) {
+  const ids = [...faceIds];
+  const a = worldVertices[ids[0]];
+  const b = worldVertices[ids[1]];
+  const c = worldVertices[ids[2]];
+  const normal = b.clone().sub(a).cross(c.clone().sub(a));
+  const faceCenter = a.clone().add(b).add(c).multiplyScalar(1 / 3);
+  if (normal.dot(tetraCenter.clone().sub(faceCenter)) > 0) [ids[1], ids[2]] = [ids[2], ids[1]];
+  return ids;
+}
+
+function pushFace(target, faceIds, worldVertices, offset = 0) {
+  const ids = faceIds;
+  const a = worldVertices[ids[0]].clone();
+  const b = worldVertices[ids[1]].clone();
+  const c = worldVertices[ids[2]].clone();
+  if (offset) {
+    const normal = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    a.addScaledVector(normal, offset);
+    b.addScaledVector(normal, offset);
+    c.addScaledVector(normal, offset);
+  }
+  target.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+}
+
+/**
+ * Extrae las envolventes de cada campo de fase de una malla tetraédrica.
+ * Cada prisma triangular se descompone de forma consistente en 3 tetraedros.
+ * Solo se dibujan caras exteriores o caras entre etiquetas de fase distintas;
+ * se eliminan las caras internas entre tetraedros pertenecientes al mismo campo.
+ */
 function addPhaseVolumes(group, modelId) {
-  const cells = buildCompositionCells(COMP_SUBDIVISIONS);
-  const boundaries = Array.from({ length: TEMP_LAYERS + 1 }, (_, index) =>
-    TEMPERATURE_MIN + (TEMPERATURE_MAX - TEMPERATURE_MIN) * index / TEMP_LAYERS
+  const grid = buildCompositionGrid(COMPOSITION_SUBDIVISIONS);
+  const vertexCount = grid.vertices.length;
+  const layerTemperatures = Array.from({ length: TEMPERATURE_LAYERS + 1 }, (_, k) =>
+    TEMPERATURE_MIN + (TEMPERATURE_MAX - TEMPERATURE_MIN) * k / TEMPERATURE_LAYERS
   );
-  const keys = Array.from({ length: TEMP_LAYERS }, (_, layer) =>
-    cells.map((cell) => canonicalPhaseKey(phaseState(modelId, cell.center, (boundaries[layer] + boundaries[layer + 1]) / 2).phases))
-  );
+  const worldVertices = [];
+  const compositionVertices = [];
+  const temperatureVertices = [];
+
+  for (let layer = 0; layer <= TEMPERATURE_LAYERS; layer += 1) {
+    const temperature = layerTemperatures[layer];
+    for (const vertex of grid.vertices) {
+      worldVertices.push(compositionToVector(vertex.composition, temperature));
+      compositionVertices.push(vertex.composition);
+      temperatureVertices.push(temperature);
+    }
+  }
+
+  const faceMap = new Map();
+  const tetraFaces = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+  const addTetra = (ids) => {
+    const points = ids.map((id) => worldVertices[id]);
+    const center = points.reduce((sum, point) => sum.add(point), new THREE.Vector3()).multiplyScalar(0.25);
+    const composition = ids.reduce((sum, id) => {
+      const value = compositionVertices[id];
+      sum[0] += value[0] / 4; sum[1] += value[1] / 4; sum[2] += value[2] / 4;
+      return sum;
+    }, [0, 0, 0]);
+    const temperature = ids.reduce((sum, id) => sum + temperatureVertices[id] / 4, 0);
+    const key = canonicalPhaseKey(phaseState(modelId, composition, temperature).phases);
+    for (const face of tetraFaces) {
+      const outward = orientedFace(face.map((index) => ids[index]), center, worldVertices);
+      const keyOfFace = faceKey(outward);
+      const records = faceMap.get(keyOfFace) ?? [];
+      records.push({ phaseKey: key, face: outward });
+      faceMap.set(keyOfFace, records);
+    }
+  };
+
+  for (let layer = 0; layer < TEMPERATURE_LAYERS; layer += 1) {
+    const lowerOffset = layer * vertexCount;
+    const upperOffset = (layer + 1) * vertexCount;
+    for (const baseTriangle of grid.triangles) {
+      // El orden global de los vértices hace consistente la diagonal en caras compartidas.
+      const [p, q, r] = [...baseTriangle].sort((a, b) => a - b);
+      const bp = lowerOffset + p, bq = lowerOffset + q, br = lowerOffset + r;
+      const tp = upperOffset + p, tq = upperOffset + q, tr = upperOffset + r;
+      addTetra([bp, bq, br, tr]);
+      addTetra([bp, bq, tq, tr]);
+      addTetra([bp, tp, tq, tr]);
+    }
+  }
 
   const phaseFaces = new Map();
-  const interfaceFaces = [];
-  const interfaceLines = [];
-  const faceList = (key) => {
-    const list = phaseFaces.get(key) ?? [];
-    phaseFaces.set(key, list);
-    return list;
+  const interfaceEdges = new Map();
+  const addPhaseFace = (key, face, offset) => {
+    const positions = phaseFaces.get(key) ?? [];
+    pushFace(positions, face, worldVertices, offset);
+    phaseFaces.set(key, positions);
   };
-  const addPhaseTriangle = (key, a, b, c, offset = 0) => appendTriangle(faceList(key), a, b, c, offset);
-  const addPhaseQuad = (key, points, offset = 0) => appendQuad(faceList(key), points, offset);
-  const addInterfaceTriangle = (a, b, c) => appendTriangle(interfaceFaces, a, b, c);
-  const addInterfaceQuad = (points) => appendQuad(interfaceFaces, points);
-  const addLine = (a, b) => interfaceLines.push(a.x, a.y, a.z, b.x, b.y, b.z);
+  const trackInterfaceEdges = (face) => {
+    for (let edge = 0; edge < 3; edge += 1) {
+      const a = face[edge];
+      const b = face[(edge + 1) % 3];
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      interfaceEdges.set(key, (interfaceEdges.get(key) ?? 0) + 1);
+    }
+  };
 
-  for (let layer = 0; layer < TEMP_LAYERS; layer += 1) {
-    const t0 = boundaries[layer];
-    const t1 = boundaries[layer + 1];
-    for (const cell of cells) {
-      const cellKey = keys[layer][cell.index];
-      const lower = cell.compositions.map((comp) => compositionToVector(comp, t0));
-      const upper = cell.compositions.map((comp) => compositionToVector(comp, t1));
-
-      // Cierre inferior del volumen y fronteras horizontales entre campos de fase.
-      if (layer === 0) {
-        addPhaseTriangle(cellKey, lower[0], lower[1], lower[2]);
-      } else {
-        const belowKey = keys[layer - 1][cell.index];
-        if (belowKey !== cellKey) {
-          const belowHasLiquid = belowKey.split('+').includes('L');
-          const currentHasLiquid = cellKey.split('+').includes('L');
-          const boundaryPoints = cell.compositions.map((comp) => {
-            let boundaryTemperature = (t0 + t1) / 2;
-            if (!belowHasLiquid && currentHasLiquid) boundaryTemperature = solidusTemperature(modelId, comp);
-            else if (belowHasLiquid && cellKey === 'L') boundaryTemperature = liquidusTemperature(modelId, comp);
-            return compositionToVector(comp, boundaryTemperature);
-          });
-          addPhaseTriangle(belowKey, boundaryPoints[0], boundaryPoints[1], boundaryPoints[2], -0.0025);
-          addPhaseTriangle(cellKey, boundaryPoints[2], boundaryPoints[1], boundaryPoints[0], -0.0025);
-          addInterfaceTriangle(boundaryPoints[0], boundaryPoints[1], boundaryPoints[2]);
-          addLine(boundaryPoints[0], boundaryPoints[1]);
-          addLine(boundaryPoints[1], boundaryPoints[2]);
-          addLine(boundaryPoints[2], boundaryPoints[0]);
-        }
-      }
-      if (layer === TEMP_LAYERS - 1) {
-        addPhaseTriangle(cellKey, upper[0], upper[2], upper[1]);
-      }
-
-      // Caras laterales: borde exterior del prisma o frontera entre dos campos.
-      for (let edge = 0; edge < 3; edge += 1) {
-        const next = (edge + 1) % 3;
-        const neighborIndex = cell.neighbors[edge];
-        const quad = [lower[edge], lower[next], upper[next], upper[edge]];
-        if (neighborIndex === null) {
-          addPhaseQuad(cellKey, quad);
-          continue;
-        }
-        if (cell.index < neighborIndex) {
-          const neighborKey = keys[layer][neighborIndex];
-          if (neighborKey !== cellKey) {
-            // Dos pieles ligeramente separadas hacen legible cada lado de la interfaz.
-            addPhaseQuad(cellKey, quad, 0.0025);
-            addPhaseQuad(neighborKey, [...quad].reverse(), 0.0025);
-            addInterfaceQuad(quad);
-            addLine(quad[0], quad[1]);
-            addLine(quad[1], quad[2]);
-            addLine(quad[2], quad[3]);
-            addLine(quad[3], quad[0]);
-          }
-        }
-      }
+  for (const records of faceMap.values()) {
+    if (records.length === 1) {
+      addPhaseFace(records[0].phaseKey, records[0].face, 0);
+    } else if (records.length === 2 && records[0].phaseKey !== records[1].phaseKey) {
+      // Cada campo recibe su cara orientada hacia fuera; el pequeño offset evita z-fighting.
+      addPhaseFace(records[0].phaseKey, records[0].face, 0.0012);
+      addPhaseFace(records[1].phaseKey, records[1].face, 0.0012);
+      trackInterfaceEdges(records[0].face);
     }
   }
 
   for (const [key, positions] of phaseFaces) {
+    const color = colorNumber(key);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
     const material = new THREE.MeshPhysicalMaterial({
-      color: phaseColor(key),
-      roughness: 0.46,
+      color,
+      roughness: 0.48,
       metalness: 0.02,
+      clearcoat: 0.18,
       transparent: true,
-      opacity: 0.43,
+      opacity: key === 'L' ? 0.38 : key.includes('L+') ? 0.46 : 0.54,
+      depthWrite: true,
       side: THREE.DoubleSide,
-      depthWrite: false,
-      clearcoat: 0.12
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1
     });
-    const mesh = new THREE.Mesh(makeGeometry(positions), material);
-    mesh.name = `Volumen de fase ${key}`;
-    mesh.renderOrder = 1;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = `Envolvente volumétrica ${key}`;
+    mesh.renderOrder = 2;
     group.add(mesh);
   }
 
-  const interfaceMaterial = new THREE.MeshStandardMaterial({
-    color: 0xe4edf2,
-    roughness: 0.38,
-    metalness: 0.04,
-    transparent: true,
-    opacity: 0.30,
-    side: THREE.DoubleSide,
-    depthWrite: false
-  });
-  const interfaceMesh = new THREE.Mesh(makeGeometry(interfaceFaces), interfaceMaterial);
-  interfaceMesh.name = 'Interfaces volumétricas entre campos';
-  interfaceMesh.renderOrder = 2;
-  group.add(interfaceMesh);
-
-  const lineMaterial = new THREE.LineBasicMaterial({ color: 0x223e52, transparent: true, opacity: 0.78 });
-  const lineGeometry = new THREE.BufferGeometry();
-  lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(interfaceLines, 3));
-  group.add(new THREE.LineSegments(lineGeometry, lineMaterial));
+  // Se dibujan únicamente los bordes libres de las interfaces para evitar una cuadrícula excesiva.
+  const outlinePositions = [];
+  for (const [key, count] of interfaceEdges) {
+    if (count !== 1) continue;
+    const [a, b] = key.split(':').map(Number);
+    const p = worldVertices[a], q = worldVertices[b];
+    outlinePositions.push(p.x, p.y, p.z, q.x, q.y, q.z);
+  }
+  if (outlinePositions.length) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(outlinePositions, 3));
+    const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({
+      color: 0xeaf4f8, transparent: true, opacity: 0.72, depthTest: true
+    }));
+    lines.name = 'Contornos de las interfaces entre campos';
+    lines.renderOrder = 4;
+    group.add(lines);
+  }
 }
 
-
-function addPrismFrame(scene) {
+function addTrianglePrismFrame(scene) {
   const bottom = [WORLD.A, WORLD.B, WORLD.C];
   const top = bottom.map((point) => point.clone().add(new THREE.Vector3(0, VOLUME_HEIGHT, 0)));
-  const sidePositions = [];
-  for (let index = 0; index < 3; index += 1) {
-    const next = (index + 1) % 3;
-    appendQuad(sidePositions, [bottom[index], bottom[next], top[next], top[index]]);
-  }
-  const sideGeometry = makeGeometry(sidePositions);
-  const sideMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x8faebe,
-    transparent: true,
-    opacity: 0.055,
-    roughness: 0.62,
-    side: THREE.DoubleSide,
-    depthWrite: false
-  });
-  const sides = new THREE.Mesh(sideGeometry, sideMaterial);
-  sides.name = 'Envolvente transparente del prisma ternario';
-  scene.add(sides);
 
+  const basalPositions = [];
+  const a = WORLD.A.clone(); const b = WORLD.B.clone(); const c = WORLD.C.clone();
+  basalPositions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  const basalGeometry = new THREE.BufferGeometry();
+  basalGeometry.setAttribute('position', new THREE.Float32BufferAttribute(basalPositions, 3));
+  basalGeometry.computeVertexNormals();
+  const basal = new THREE.Mesh(basalGeometry, new THREE.MeshStandardMaterial({
+    color: PALETTE.basal, transparent: true, opacity: 0.10, side: THREE.DoubleSide,
+    depthWrite: false, roughness: 0.75
+  }));
+  basal.name = 'Plano basal de composición';
+  scene.add(basal);
+
+  const sidePositions = [];
   const edgePoints = [];
   for (let index = 0; index < 3; index += 1) {
     const next = (index + 1) % 3;
+    const p0 = bottom[index], p1 = bottom[next], p2 = top[next], p3 = top[index];
+    sidePositions.push(
+      p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z,
+      p0.x, p0.y, p0.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z
+    );
     edgePoints.push(bottom[index], bottom[next], top[index], top[next], bottom[index], top[index]);
   }
-  edgePoints.push(top[0], top[1], top[1], top[2], top[2], top[0]);
-  const edgeGeometry = new THREE.BufferGeometry().setFromPoints(edgePoints);
-  const edgeMaterial = new THREE.LineBasicMaterial({ color: PALETTE.frame, transparent: true, opacity: 0.78 });
-  scene.add(new THREE.LineSegments(edgeGeometry, edgeMaterial));
+  const sideGeometry = new THREE.BufferGeometry();
+  sideGeometry.setAttribute('position', new THREE.Float32BufferAttribute(sidePositions, 3));
+  sideGeometry.computeVertexNormals();
+  scene.add(new THREE.Mesh(sideGeometry, new THREE.MeshPhysicalMaterial({
+    color: 0x9ab9c9, transparent: true, opacity: 0.045, roughness: 0.7,
+    side: THREE.DoubleSide, depthWrite: false
+  })));
 
-  const baseGridPoints = [];
-  for (const fraction of [0.25, 0.5, 0.75]) {
+  edgePoints.push(top[0], top[1], top[1], top[2], top[2], top[0]);
+  const frameGeometry = new THREE.BufferGeometry().setFromPoints(edgePoints);
+  scene.add(new THREE.LineSegments(frameGeometry, new THREE.LineBasicMaterial({
+    color: PALETTE.frame, transparent: true, opacity: 0.84
+  })));
+
+  const gridPoints = [];
+  for (const fraction of [0.2, 0.4, 0.6, 0.8]) {
     const lines = [
       [[fraction, 1 - fraction, 0], [fraction, 0, 1 - fraction]],
       [[1 - fraction, fraction, 0], [0, fraction, 1 - fraction]],
       [[1 - fraction, 0, fraction], [0, 1 - fraction, fraction]]
     ];
     for (const [from, to] of lines) {
-      baseGridPoints.push(compositionToVector(from, TEMPERATURE_MIN), compositionToVector(to, TEMPERATURE_MIN));
+      gridPoints.push(compositionToVector(from, TEMPERATURE_MIN), compositionToVector(to, TEMPERATURE_MIN));
     }
   }
-  const gridGeometry = new THREE.BufferGeometry().setFromPoints(baseGridPoints);
-  const gridMaterial = new THREE.LineBasicMaterial({ color: 0x89a5b6, transparent: true, opacity: 0.23 });
-  scene.add(new THREE.LineSegments(gridGeometry, gridMaterial));
+  scene.add(new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(gridPoints),
+    new THREE.LineBasicMaterial({ color: 0xa5c2d0, transparent: true, opacity: 0.38 })
+  ));
 
   const labelEntries = [
-    ['A', WORLD.A.clone().add(new THREE.Vector3(-0.16, -0.11, -0.08))],
-    ['B', WORLD.B.clone().add(new THREE.Vector3(0.16, -0.11, -0.08))],
-    ['C', WORLD.C.clone().add(new THREE.Vector3(0, -0.1, 0.17))],
-    ['T', new THREE.Vector3(-1.18, VOLUME_HEIGHT + 0.13, -0.58)]
+    ['A', WORLD.A.clone().add(new THREE.Vector3(-0.18, -0.12, -0.08))],
+    ['B', WORLD.B.clone().add(new THREE.Vector3(0.18, -0.12, -0.08))],
+    ['C', WORLD.C.clone().add(new THREE.Vector3(0, -0.12, 0.18))],
+    ['T', new THREE.Vector3(-1.20, VOLUME_HEIGHT + 0.08, -0.58)]
   ];
-  for (const [label, position] of labelEntries) {
-    const sprite = makeTextSprite(label, '#f1f7fb');
-    sprite.position.copy(position);
-    scene.add(sprite);
+  for (const [text, position] of labelEntries) {
+    const spriteCanvas = document.createElement('canvas');
+    spriteCanvas.width = 256; spriteCanvas.height = 96;
+    const context = spriteCanvas.getContext('2d');
+    context.font = '700 58px system-ui, sans-serif';
+    context.textAlign = 'center'; context.textBaseline = 'middle';
+    context.fillStyle = '#f5fbff'; context.shadowColor = 'rgba(0,0,0,.55)'; context.shadowBlur = 8;
+    context.fillText(text, 128, 48);
+    const texture = new THREE.CanvasTexture(spriteCanvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
+    sprite.position.copy(position); sprite.scale.set(0.35, 0.14, 1); scene.add(sprite);
   }
 
   const tickPoints = [];
-  const tickLabels = [];
   for (const temperature of [300, 600, 900, 1200, 1500]) {
     const point = compositionToVector([1, 0, 0], temperature);
     tickPoints.push(point.clone().add(new THREE.Vector3(-0.035, 0, 0)), point.clone().add(new THREE.Vector3(0.035, 0, 0)));
-    const label = makeTextSprite(`${temperature}°`, '#c9dce7');
-    label.scale.set(0.38, 0.14, 1);
-    label.position.copy(point).add(new THREE.Vector3(-0.23, 0, -0.03));
-    tickLabels.push(label);
+    const tickCanvas = document.createElement('canvas'); tickCanvas.width = 256; tickCanvas.height = 80;
+    const ctx = tickCanvas.getContext('2d'); ctx.font = '600 42px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#d7e8f0'; ctx.fillText(`${temperature}°`, 128, 40);
+    const texture = new THREE.CanvasTexture(tickCanvas); texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
+    sprite.scale.set(0.34, 0.105, 1); sprite.position.copy(point).add(new THREE.Vector3(-0.23, 0, -0.04)); scene.add(sprite);
   }
-  const ticksGeometry = new THREE.BufferGeometry().setFromPoints(tickPoints);
-  const ticksMaterial = new THREE.LineBasicMaterial({ color: 0xaac1cf, transparent: true, opacity: 0.5 });
-  scene.add(new THREE.LineSegments(ticksGeometry, ticksMaterial));
-  tickLabels.forEach((label) => scene.add(label));
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tickPoints), new THREE.LineBasicMaterial({ color: 0xaac5d2, transparent: true, opacity: 0.68 })));
 }
 
 function addSurface(group, modelId, kind) {
   const geometry = makeTriangleSurface(modelId, kind);
-  const color = kind === 'liquidus' ? PALETTE.liquidus : PALETTE.solidus;
+  const isLiquidus = kind === 'liquidus';
   const material = new THREE.MeshPhysicalMaterial({
-    color,
-    roughness: 0.34,
+    color: isLiquidus ? PALETTE.liquidus : PALETTE.solidus,
+    roughness: 0.36,
     metalness: 0.04,
-    clearcoat: 0.42,
+    clearcoat: 0.34,
     transparent: true,
-    opacity: kind === 'liquidus' ? 0.78 : 0.72,
-    side: THREE.DoubleSide,
-    depthWrite: false
+    opacity: isLiquidus ? 0.78 : 0.76,
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = `Superficie ${kind}`;
-  mesh.renderOrder = kind === 'liquidus' ? 4 : 3;
+  mesh.renderOrder = 5;
   group.add(mesh);
 
-  const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 18), new THREE.LineBasicMaterial({
-    color: kind === 'liquidus' ? 0xffe0aa : 0xb4f0e3,
+  const wireGeometry = new THREE.EdgesGeometry(geometry, 28);
+  const wire = new THREE.LineSegments(wireGeometry, new THREE.LineBasicMaterial({
+    color: isLiquidus ? 0xffe1ad : 0xb7f0e4,
     transparent: true,
-    opacity: 0.32
+    opacity: 0.36,
+    depthTest: true
   }));
-  wire.name = `Contorno de ${kind}`;
-  wire.renderOrder = 5;
+  wire.name = `Malla de ${kind}`;
+  wire.renderOrder = 6;
   group.add(wire);
 }
 
 function addSolvus(group, modelId) {
   if (modelId === 'complete') return;
-  const phases = [
+  const items = [
     { phase: 'α', color: PALETTE.solvusAlpha },
     { phase: 'β', color: PALETTE.solvusBeta },
     { phase: 'γ', color: PALETTE.solvusGamma }
   ];
-  for (const item of phases) {
+  for (const item of items) {
     const geometry = makeSolvusGeometry(modelId, item.phase);
     const material = new THREE.MeshPhysicalMaterial({
-      color: item.color,
-      transparent: true,
-      opacity: 0.66,
-      roughness: 0.4,
-      side: THREE.DoubleSide,
-      depthWrite: false
+      color: item.color, transparent: true, opacity: 0.72,
+      roughness: 0.4, side: THREE.DoubleSide, depthWrite: false
     });
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = `Superficie solvus ${item.phase}`;
-    mesh.renderOrder = 4;
-    group.add(mesh);
+    const surface = new THREE.Mesh(geometry, material);
+    surface.name = `Superficie solvus ${item.phase}`;
+    surface.renderOrder = 5;
+    group.add(surface);
   }
 }
 
-function buildIsothermalSlice(modelId, temperature, composition, group) {
-  const cells = buildCompositionCells(22);
-  const positionsByKey = new Map();
-  const linePositions = [];
-  const materialFor = (key) => {
-    const list = positionsByKey.get(key) ?? [];
-    positionsByKey.set(key, list);
-    return list;
-  };
-  const yOffset = 0.018;
+function buildCompositionCells(subdivisions) {
+  const cells = [];
+  const edgeMap = new Map();
+  const indexAt = (i, j) => `${i},${j}`;
+  const compAt = (i, j) => normalizeComposition(subdivisions - i - j, i, j);
+  function addCell(gridVertices) {
+    const compositions = gridVertices.map(([i, j]) => compAt(i, j));
+    const center = normalizeComposition(
+      compositions.reduce((sum, value) => sum + value[0], 0),
+      compositions.reduce((sum, value) => sum + value[1], 0),
+      compositions.reduce((sum, value) => sum + value[2], 0)
+    );
+    const index = cells.length;
+    cells.push({ index, gridVertices, compositions, center, neighbors: [null, null, null] });
+    for (let edge = 0; edge < 3; edge += 1) {
+      const next = (edge + 1) % 3;
+      const pair = [indexAt(...gridVertices[edge]), indexAt(...gridVertices[next])].sort();
+      const key = pair.join('|');
+      const records = edgeMap.get(key) ?? [];
+      records.push({ cellIndex: index, edgeIndex: edge }); edgeMap.set(key, records);
+    }
+  }
+  for (let i = 0; i < subdivisions; i += 1) {
+    for (let j = 0; j < subdivisions - i; j += 1) {
+      addCell([[i, j], [i + 1, j], [i, j + 1]]);
+      if (i + j < subdivisions - 1) addCell([[i + 1, j], [i + 1, j + 1], [i, j + 1]]);
+    }
+  }
+  for (const records of edgeMap.values()) {
+    if (records.length === 2) {
+      const [first, second] = records;
+      cells[first.cellIndex].neighbors[first.edgeIndex] = second.cellIndex;
+      cells[second.cellIndex].neighbors[second.edgeIndex] = first.cellIndex;
+    }
+  }
+  return cells;
+}
 
+function buildIsothermalSlice(modelId, temperature, composition, group) {
+  const cells = buildCompositionCells(25);
+  const positionsByKey = new Map();
+  const boundaryPositions = [];
+  const yOffset = 0.016;
   for (const cell of cells) {
-    const state = phaseState(modelId, cell.center, temperature);
-    const key = canonicalPhaseKey(state.phases);
+    const phaseKey = canonicalPhaseKey(phaseState(modelId, cell.center, temperature).phases);
     const points = cell.compositions.map((comp) => compositionToVector(comp, temperature));
     points.forEach((point) => { point.y += yOffset; });
-    appendTriangle(materialFor(key), points[0], points[1], points[2]);
+    const positions = positionsByKey.get(phaseKey) ?? [];
+    positions.push(points[0].x, points[0].y, points[0].z, points[1].x, points[1].y, points[1].z, points[2].x, points[2].y, points[2].z);
+    positionsByKey.set(phaseKey, positions);
+
     for (let edge = 0; edge < 3; edge += 1) {
-      const neighbor = cell.neighbors[edge];
-      if (neighbor !== null && cell.index < neighbor) {
-        const other = phaseState(modelId, cells[neighbor].center, temperature);
-        if (canonicalPhaseKey(other.phases) !== key) {
-          const next = (edge + 1) % 3;
-          linePositions.push(points[edge].x, points[edge].y + 0.003, points[edge].z, points[next].x, points[next].y + 0.003, points[next].z);
-        }
+      const neighborIndex = cell.neighbors[edge];
+      if (neighborIndex === null || cell.index > neighborIndex) continue;
+      const neighborKey = canonicalPhaseKey(phaseState(modelId, cells[neighborIndex].center, temperature).phases);
+      if (neighborKey !== phaseKey) {
+        const next = (edge + 1) % 3;
+        const p = points[edge], q = points[next];
+        boundaryPositions.push(p.x, p.y + 0.003, p.z, q.x, q.y + 0.003, q.z);
       }
     }
   }
 
   for (const [key, positions] of positionsByKey) {
-    const material = new THREE.MeshStandardMaterial({
-      color: phaseColor(key),
-      roughness: 0.48,
-      transparent: true,
-      opacity: 0.83,
-      side: THREE.DoubleSide,
-      depthWrite: true
-    });
-    const mesh = new THREE.Mesh(makeGeometry(positions), material);
-    mesh.name = `Corte isotérmico ${key}`;
-    mesh.renderOrder = 8;
-    group.add(mesh);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      color: phaseColor(key), roughness: 0.54, transparent: true, opacity: 0.88,
+      side: THREE.DoubleSide, depthWrite: true
+    }));
+    mesh.name = `Corte isotérmico ${key}`; mesh.renderOrder = 8; group.add(mesh);
   }
 
-  const edgePoints = [WORLD.A, WORLD.B, WORLD.C].map((point) => point.clone().setY(temperatureToHeight(temperature) * VOLUME_HEIGHT + yOffset + 0.005));
-  const borderGeometry = new THREE.BufferGeometry().setFromPoints([...edgePoints, edgePoints[0]]);
-  const borderMaterial = new THREE.LineBasicMaterial({ color: 0xf4f8fb, transparent: true, opacity: 0.98 });
-  group.add(new THREE.Line(borderGeometry, borderMaterial));
-
-  if (linePositions.length) {
-    const boundaryGeometry = new THREE.BufferGeometry();
-    boundaryGeometry.setAttribute('position', new THREE.Float32BufferAttribute(linePositions, 3));
-    group.add(new THREE.LineSegments(boundaryGeometry, new THREE.LineBasicMaterial({ color: 0x172f41, transparent: true, opacity: 0.95 })));
+  const baseY = temperatureToHeight(temperature) * VOLUME_HEIGHT + yOffset + 0.004;
+  const trianglePoints = [WORLD.A, WORLD.B, WORLD.C].map((point) => point.clone().setY(baseY));
+  group.add(new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([...trianglePoints, trianglePoints[0]]),
+    new THREE.LineBasicMaterial({ color: 0xf7fbfd, transparent: true, opacity: 0.96 })
+  ));
+  if (boundaryPositions.length) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(boundaryPositions, 3));
+    group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x172f42, transparent: true, opacity: 0.96 })));
   }
 
   const selected = compositionToVector(composition, temperature);
-  selected.y += yOffset + 0.027;
-  const marker = new THREE.Mesh(
-    new THREE.SphereGeometry(0.045, 18, 12),
-    new THREE.MeshStandardMaterial({ color: PALETTE.selected, emissive: 0x5b3d08, emissiveIntensity: 0.28, roughness: 0.28 })
-  );
-  marker.position.copy(selected);
-  group.add(marker);
+  selected.y += yOffset + 0.035;
+  const marker = new THREE.Mesh(new THREE.SphereGeometry(0.045, 20, 14), new THREE.MeshStandardMaterial({
+    color: PALETTE.selected, emissive: 0x7d4e08, emissiveIntensity: 0.24, roughness: 0.28
+  }));
+  marker.position.copy(selected); group.add(marker);
 
-  const bottom = compositionToVector(composition, TEMPERATURE_MIN);
+  const basal = compositionToVector(composition, TEMPERATURE_MIN);
   const guide = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([bottom, selected]),
-    new THREE.LineDashedMaterial({ color: PALETTE.selected, dashSize: 0.075, gapSize: 0.045, transparent: true, opacity: 0.9 })
+    new THREE.BufferGeometry().setFromPoints([basal, selected]),
+    new THREE.LineDashedMaterial({ color: PALETTE.selected, dashSize: 0.07, gapSize: 0.045, transparent: true, opacity: 0.9 })
   );
-  guide.computeLineDistances();
-  group.add(guide);
+  guide.computeLineDistances(); group.add(guide);
 }
 
-export function createTernary3DView(canvas) {
-  if (!canvas) throw new Error('No se encontró el lienzo del diagrama ternario.');
+function addBasalSelectionMarker(group, composition) {
+  const point = compositionToVector(composition, TEMPERATURE_MIN);
+  point.y += 0.035;
+  const marker = new THREE.Mesh(new THREE.SphereGeometry(0.055, 22, 16), new THREE.MeshStandardMaterial({
+    color: PALETTE.selected, emissive: 0x7b540b, emissiveIntensity: 0.38,
+    roughness: 0.22, metalness: 0.1
+  }));
+  marker.position.copy(point); marker.name = 'Puntero de composición sobre el plano basal'; group.add(marker);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.075, 0.092, 32), new THREE.MeshBasicMaterial({
+    color: PALETTE.selected, side: THREE.DoubleSide, transparent: true, opacity: 0.95
+  }));
+  ring.rotation.x = -Math.PI / 2; ring.position.copy(point); ring.position.y += 0.006; group.add(ring);
+}
 
+export function createTernary3DView(canvas, options = {}) {
+  if (!canvas) throw new Error('No se encontró el lienzo del diagrama ternario.');
   const host = canvas.parentElement ?? canvas;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
-  renderer.setClearColor(0x10283b, 1);
+  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x10283b);
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-  const target = new THREE.Vector3(0, VOLUME_HEIGHT * 0.52, 0);
+  const camera = new THREE.PerspectiveCamera(39, 1, 0.1, 100);
+  const target = new THREE.Vector3(0, VOLUME_HEIGHT * 0.50, 0);
   const controls = new OrbitControls(camera, canvas);
   controls.target.copy(target);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.075;
+  controls.dampingFactor = 0.065;
   controls.enablePan = true;
-  controls.minDistance = 3.5;
-  controls.maxDistance = 13;
-  controls.minPolarAngle = 0.12;
-  controls.maxPolarAngle = Math.PI * 0.88;
-  controls.update();
+  controls.minDistance = 3.2;
+  controls.maxDistance = 10.5;
+  controls.minPolarAngle = 0.16;
+  controls.maxPolarAngle = Math.PI * 0.49;
 
-  scene.add(new THREE.HemisphereLight(0xdceeff, 0x26384a, 1.7));
-  const keyLight = new THREE.DirectionalLight(0xffffff, 2.5);
-  keyLight.position.set(-4, 7, 5);
-  scene.add(keyLight);
-  const fillLight = new THREE.DirectionalLight(0x88c5e8, 1.2);
-  fillLight.position.set(5, 3, -4);
-  scene.add(fillLight);
-  const rimLight = new THREE.DirectionalLight(0xffffff, 1.15);
-  rimLight.position.set(0, 5, -6);
-  scene.add(rimLight);
+  scene.add(new THREE.HemisphereLight(0xe5f3ff, 0x26384a, 1.55));
+  const keyLight = new THREE.DirectionalLight(0xffffff, 2.1); keyLight.position.set(-4, 7, 5); scene.add(keyLight);
+  const fillLight = new THREE.DirectionalLight(0x8cc9e8, 1.05); fillLight.position.set(5, 3, -4); scene.add(fillLight);
+  const rimLight = new THREE.DirectionalLight(0xffffff, 0.9); rimLight.position.set(0, 5, -6); scene.add(rimLight);
+  const floorGrid = new THREE.GridHelper(5.2, 20, 0x66859a, 0x365368);
+  floorGrid.position.y = -0.10; floorGrid.material.transparent = true; floorGrid.material.opacity = 0.18; scene.add(floorGrid);
 
-  const floorGrid = new THREE.GridHelper(5.5, 22, 0x66859a, 0x365368);
-  floorGrid.position.y = -0.085;
-  floorGrid.material.transparent = true;
-  floorGrid.material.opacity = 0.24;
-  scene.add(floorGrid);
-
-  const staticFrame = new THREE.Group();
-  scene.add(staticFrame);
-  addPrismFrame(staticFrame);
-
-  const volumeGroup = new THREE.Group();
-  const surfaceGroup = new THREE.Group();
-  const sliceGroup = new THREE.Group();
-  scene.add(volumeGroup, surfaceGroup, sliceGroup);
+  const staticFrame = new THREE.Group(); scene.add(staticFrame); addTrianglePrismFrame(staticFrame);
+  const volumeGroup = new THREE.Group(); const surfaceGroup = new THREE.Group();
+  const sliceGroup = new THREE.Group(); const basalMarkerGroup = new THREE.Group();
+  scene.add(volumeGroup, surfaceGroup, sliceGroup, basalMarkerGroup);
 
   let currentModel = null;
-  let currentOptions = { showLiquidus: true, showSolidus: true, showSolvus: true };
+  let currentOptions = { showLiquidus: true, showSolidus: true, showSolvus: true, showPhaseVolumes: true };
+  let compositionHandler = typeof options.onCompositionChange === 'function' ? options.onCompositionChange : () => {};
+  let selectionMode = false;
+  let selecting = false;
   let animationFrame = 0;
   let disposed = false;
-  let lastWidth = 0;
-  let lastHeight = 0;
+  let lastWidth = 0; let lastHeight = 0;
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  const basalPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const hitPoint = new THREE.Vector3();
 
-  function clearGroup(group) {
-    while (group.children.length) {
-      const child = group.children[0];
-      group.remove(child);
-      if (child.geometry) child.geometry.dispose();
-      if (child.material) {
-        const materials = Array.isArray(child.material) ? child.material : [child.material];
-        materials.forEach((material) => {
-          if (material.map) material.map.dispose();
-          material.dispose();
-        });
-      }
-    }
-  }
-
-  function fitCamera() {
+  function fitCamera(resetOrientation = true) {
     const rect = host.getBoundingClientRect();
     const width = Math.max(280, rect.width || 760);
     const height = Math.max(300, rect.height || 510);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    const radius = Math.sqrt(1.18 * 1.18 + (VOLUME_HEIGHT * 0.5) ** 2 + 1.2 * 1.2);
-    const halfFov = THREE.MathUtils.degToRad(camera.fov * 0.5);
-    const distance = radius / Math.sin(halfFov) * (camera.aspect < 1 ? 1.48 : 1.28);
-    const direction = new THREE.Vector3(4.5, 3.25, 5.7).normalize();
+    camera.aspect = width / height; camera.updateProjectionMatrix();
+    const direction = resetOrientation
+      ? new THREE.Vector3(4.4, 3.15, 5.5).normalize()
+      : camera.position.clone().sub(controls.target).normalize();
+    const radius = Math.sqrt(1.12 ** 2 + (VOLUME_HEIGHT / 2) ** 2 + 1.25 ** 2);
+    const verticalFov = THREE.MathUtils.degToRad(camera.fov);
+    const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * camera.aspect);
+    const limitingFov = Math.min(verticalFov, horizontalFov);
+    const distance = radius / Math.sin(limitingFov / 2) * 1.18;
     camera.position.copy(target).addScaledVector(direction, distance);
-    controls.target.copy(target);
-    controls.update();
+    controls.target.copy(target); controls.update();
   }
 
   function resize() {
@@ -652,23 +663,11 @@ export function createTernary3DView(canvas) {
     const width = Math.max(1, Math.round(rect.width || 760));
     const height = Math.max(1, Math.round(rect.height || 510));
     if (width === lastWidth && height === lastHeight) return;
-    lastWidth = width;
-    lastHeight = height;
+    const firstSize = lastWidth === 0;
+    lastWidth = width; lastHeight = height;
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    fitCamera();
-  }
-
-  function buildModel(modelId) {
-    clearGroup(volumeGroup);
-    clearGroup(surfaceGroup);
-    addPhaseVolumes(volumeGroup, modelId);
-    addSurface(surfaceGroup, modelId, 'liquidus');
-    addSurface(surfaceGroup, modelId, 'solidus');
-    addSolvus(surfaceGroup, modelId);
-    currentModel = modelId;
-    applyVisibility();
+    camera.aspect = width / height; camera.updateProjectionMatrix();
+    if (firstSize) fitCamera(true);
   }
 
   function applyVisibility() {
@@ -677,13 +676,24 @@ export function createTernary3DView(canvas) {
       if (child.name.includes('liquidus')) child.visible = currentOptions.showLiquidus;
       else if (child.name.includes('solidus')) child.visible = currentOptions.showSolidus;
       else if (child.name.includes('solvus')) child.visible = currentOptions.showSolvus;
-      else child.visible = true;
     }
   }
 
+  function buildModel(modelId) {
+    disposeGroup(volumeGroup); disposeGroup(surfaceGroup);
+    addPhaseVolumes(volumeGroup, modelId);
+    addSurface(surfaceGroup, modelId, 'liquidus');
+    addSurface(surfaceGroup, modelId, 'solidus');
+    addSolvus(surfaceGroup, modelId);
+    currentModel = modelId;
+    applyVisibility();
+  }
+
   function updateSlice(modelId, temperature, composition) {
-    clearGroup(sliceGroup);
+    disposeGroup(sliceGroup);
     buildIsothermalSlice(modelId, temperature, composition, sliceGroup);
+    disposeGroup(basalMarkerGroup);
+    addBasalSelectionMarker(basalMarkerGroup, composition);
   }
 
   function render() {
@@ -698,34 +708,75 @@ export function createTernary3DView(canvas) {
     if (currentModel !== modelId) buildModel(modelId);
     applyVisibility();
     updateSlice(modelId, temperature, composition);
-    renderer.render(scene, camera);
   }
 
-  function resetView() {
-    fitCamera();
-    renderer.render(scene, camera);
+  function setSelectionMode(enabled) {
+    selectionMode = Boolean(enabled);
+    selecting = false;
+    controls.enabled = !selectionMode;
+    canvas.classList.toggle('is-selecting-composition', selectionMode);
+    canvas.dataset.selectionMode = selectionMode ? 'true' : 'false';
+    canvas.setAttribute('aria-label', selectionMode
+      ? 'Modo de selección activo: arrastra sobre la proyección del plano basal para elegir la composición.'
+      : 'Escena WebGL 3D. Arrastra para orbitar, usa la rueda para acercar y alejar.');
+    return selectionMode;
   }
+
+  function pickCompositionFromEvent(event) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    if (!raycaster.ray.intersectPlane(basalPlane, hitPoint)) return;
+    const composition = compositionFromBasalCoordinates(hitPoint.x, hitPoint.z);
+    if (composition) compositionHandler(composition);
+  }
+
+  function onSelectionPointerDown(event) {
+    if (!selectionMode || (event.button !== 0 && event.pointerType === 'mouse')) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    selecting = true;
+    canvas.setPointerCapture?.(event.pointerId);
+    pickCompositionFromEvent(event);
+  }
+  function onSelectionPointerMove(event) {
+    if (!selectionMode || !selecting) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    pickCompositionFromEvent(event);
+  }
+  function onSelectionPointerEnd(event) {
+    if (!selectionMode || !selecting) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    selecting = false;
+    if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  }
+  canvas.addEventListener('pointerdown', onSelectionPointerDown, true);
+  canvas.addEventListener('pointermove', onSelectionPointerMove, true);
+  canvas.addEventListener('pointerup', onSelectionPointerEnd, true);
+  canvas.addEventListener('pointercancel', onSelectionPointerEnd, true);
 
   const resizeObserver = new ResizeObserver(resize);
-  resizeObserver.observe(host);
-  resize();
+  resizeObserver.observe(host); resize();
   buildModel('partial');
   render();
 
   return {
     update,
-    resetView,
+    resetView() { fitCamera(true); },
+    setSelectionMode,
+    isSelectionMode() { return selectionMode; },
+    setCompositionChangeHandler(handler) { compositionHandler = typeof handler === 'function' ? handler : () => {}; },
     dispose() {
       disposed = true;
       if (animationFrame) cancelAnimationFrame(animationFrame);
-      resizeObserver.disconnect();
-      controls.dispose();
-      clearGroup(volumeGroup);
-      clearGroup(surfaceGroup);
-      clearGroup(sliceGroup);
-      clearGroup(staticFrame);
-      renderer.dispose();
-      renderer.forceContextLoss();
+      resizeObserver.disconnect(); controls.dispose();
+      canvas.removeEventListener('pointerdown', onSelectionPointerDown, true);
+      canvas.removeEventListener('pointermove', onSelectionPointerMove, true);
+      canvas.removeEventListener('pointerup', onSelectionPointerEnd, true);
+      canvas.removeEventListener('pointercancel', onSelectionPointerEnd, true);
+      disposeGroup(volumeGroup); disposeGroup(surfaceGroup); disposeGroup(sliceGroup); disposeGroup(basalMarkerGroup); disposeGroup(staticFrame);
+      renderer.dispose(); renderer.forceContextLoss();
     }
   };
 }
