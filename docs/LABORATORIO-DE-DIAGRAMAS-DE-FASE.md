@@ -1,85 +1,45 @@
 # Laboratorio de Diagramas de Fase
 
-**Versión de interfaz:** 0.4.0  
-**Entorno:** Astro + Three.js (WebGL)  
-**Sistema inicial:** componentes genéricos A–B–C
+## Alcance de la versión 0.7.0
 
-## Propósito
+El laboratorio contiene tres modelos ternarios genéricos A–B–C. Cada modelo representa un sistema completo y aplica el mismo comportamiento de solubilidad al interior del prisma y a las tres parejas binarias AB, BC y CA. No se permite configurar cada cara de manera independiente.
 
-Explorar la geometría de diagramas ternarios antes de incorporar datos de sistemas químicos reales. El prisma representa composición en el plano basal y temperatura en el eje vertical.
+### Modelo 1 — Solubilidad sólida total
 
-## Coordenadas
+- A es soluble en B, B en C y C en A, en todas las proporciones en estado sólido.
+- Las tres caras binarias son isomorfas.
+- El sólido es una única solución sólida continua α.
+- Campos representados: L, L+α y α.
+- Curvas: liquidus y solidus.
 
-La composición satisface:
+### Modelo 2 — Solubilidad sólida parcial
 
-\[X_A+X_B+X_C=1,\qquad X_A,X_B,X_C\geq 0.\]
+- A–B, B–C y C–A tienen solubilidad sólida limitada.
+- Cada cara contiene dos soluciones sólidas terminales, una región bifásica y sus curvas solvus.
+- El interior ternario representa tres campos primarios, valles eutécticos binarios y un eutéctico ternario genérico.
+- Fases terminales: α, β y γ.
 
-El plano isotérmico es \(T=T_0\), paralelo al plano basal de composición.
+### Modelo 3 — Insolubilidad en estado sólido
 
-## Modelos genéricos
+- A no es soluble en B; B no es soluble en C; C no es soluble en A.
+- La fase líquida es miscible en el esquema.
+- Cada cara binaria muestra un eutéctico con sólidos separados.
+- En el interior, los sólidos se representan como A+B+C.
+- El eutéctico ternario genérico representa L → A+B+C.
 
-1. **Solubilidad sólida completa:** una solución sólida continua \(\alpha\).
-2. **Solubilidad sólida parcial:** regiones terminales \(\alpha\), \(\beta\) y \(\gamma\), con campos de coexistencia genéricos.
-3. **Solubilidad sólida muy limitada:** campos terminales reducidos y regiones multifásicas más amplias.
+## Relación entre el ternario y sus caras
 
-Estos son modelos geométricos didácticos. La etiqueta elegida no implica que exista una topología universal para todos los sistemas que se describan informalmente como completos, parciales o limitados.
+El prisma tiene tres caras verticales que corresponden a las composiciones binarias: AB (X_C=0), BC (X_A=0) y CA (X_B=0). El modelo seleccionado se aplica a las tres caras al mismo tiempo. Las funciones de liquidus y solidus del modelo ternario reproducen las curvas de los diagramas binarios en los bordes del triángulo de composición.
 
-## Geometría 3D
+## Controles
 
-El prisma se discretiza en una malla triangular de composición y capas de temperatura. Cada prisma triangular entre dos capas se descompone de forma consistente en tres tetraedros. Los tetraedros se clasifican mediante el estado de fase esquemático en su centro.
+- Selector global del tipo de solubilidad.
+- Composición global X_A + X_B + X_C = 1.
+- Temperatura del plano de corte isotérmico.
+- Calentamiento y enfriamiento.
+- Visualización de liquidus, solidus, solvus (solo modelo parcial), volúmenes y caras binarias.
+- Selección de composición en el corte 2D o sobre la base del prisma 3D.
 
-Se construyen las envolventes de los campos conservando las caras exteriores y las interfaces entre tetraedros con etiquetas de fase diferentes. Las caras internas entre tetraedros con la misma etiqueta se omiten. Las superficies liquidus, solidus y solvus se generan como mallas independientes.
+## Alcance científico
 
-La extracción tetraédrica evita que se dibuje cada celda como una placa aislada; aun así, las fronteras son una aproximación discretizada. No constituyen superficies termodinámicas exactas.
-
-## Interacción composicional
-
-La composición se puede modificar de tres maneras:
-
-- Deslizando los controles de porcentaje A y B; C se obtiene por diferencia.
-- Arrastrando dentro del triángulo del corte isotérmico 2D.
-- Activando **Seleccionar aleación en la base** y arrastrando sobre la proyección del plano basal en la escena 3D. En ese modo se deshabilita temporalmente OrbitControls; al finalizar la selección se recupera la rotación y el zoom.
-
-El punto basal se transforma a coordenadas baricéntricas. Para la geometría empleada, con vértices A=(-1,-0.58), B=(1,-0.58) y C=(0,1.16) en coordenadas X-Z:
-
-\[X_C=\frac{Z+0.58}{1.74},\qquad X_B=\frac{1-X_C+X}{2},\qquad X_A=1-X_B-X_C.\]
-
-Las coordenadas se aceptan únicamente dentro del triángulo (con una tolerancia pequeña para el borde).
-
-## Recorrido térmico
-
-Para una composición fija, el modelo define temperaturas esquemáticas de liquidus y solidus. Interpola una fracción sólida didáctica:
-
-\[f_s=\operatorname{clamp}\left(\frac{T_L-T}{T_L-T_S},0,1\right).\]
-
-Al enfriar aumenta la fracción sólida; al calentar disminuye. Esta interpolación no es una regla de la palanca general ternaria ni un cálculo de fracciones de equilibrio.
-
-## Microestructura
-
-El mosaico de granos continúa siendo una representación 2D esquemática. No es una simulación tridimensional de crecimiento de grano, dendritas, difusión, segregación ni cinética de solidificación.
-
-## Alcance y limitaciones científicas
-
-- No usar temperaturas ni composiciones del modelo como propiedades de elementos o aleaciones reales.
-- No inferir diagramas de equilibrio de sistemas reales a partir de los modelos genéricos.
-- Las envolventes tetraédricas representan la clasificación de fase definida por el modelo A–B–C; no son resultados CALPHAD.
-- La animación de calentamiento y enfriamiento es didáctica y no representa una velocidad experimental.
-- Las superficies solvus y los campos terminales son construcciones ilustrativas.
-
-## Pruebas
-
-Ejecutar:
-
-```bash
-npm run validate:lab
-```
-
-La prueba verifica la normalización de composiciones, la transformación entre el plano basal y la composición, los estados líquido/pastoso/sólido de los tres modelos y la conformidad topológica de la descomposición tetraédrica.
-
-## Evolución prevista
-
-1. Refinar la geometría de los campos y sus etiquetas.
-2. Incorporar equilibrio termodinámico mediante una base de datos y un motor CALPHAD validado.
-3. Calcular secciones isotérmicas, tie-lines, tie-triangles y fracciones de fase.
-4. Añadir modelos de solidificación en equilibrio y Scheil con hipótesis explícitas.
-5. Incorporar simulación microestructural física por separado.
+Los tres modelos son esquemáticos y didácticos. Las temperaturas, límites de solubilidad y geometrías son parámetros genéricos de demostración. No son resultados experimentales ni cálculos CALPHAD. La coherencia implementada garantiza que cada ternario reproduce el tipo de comportamiento elegido en sus tres caras binarias; no implica todavía una base termodinámica validada para un sistema químico real.
