@@ -27,7 +27,7 @@ import '@styles/ternary-lab.css';
         <span class="notice-icon">i</span>
         <div>
           <strong>Modelo didáctico esquemático</strong>
-          <p>La escena WebGL representa envolventes de los campos de fase mediante una malla tetraédrica. Puedes explorar el prisma, seleccionar una composición sobre su base y desplazar un corte isotérmico. Los modelos A–B–C son esquemáticos: no son datos CALPHAD ni representan una aleación real.</p>
+          <p>Elige uno de los tres modelos ternarios completos. El comportamiento seleccionado se aplica simultáneamente al interior y a las tres caras binarias AB, BC y CA. No se permite combinar solubilidades diferentes entre parejas, porque cada opción representa un único sistema A–B–C coherente. Los modelos son genéricos y didácticos; no constituyen todavía un cálculo CALPHAD.</p>
         </div>
       </section>
 
@@ -41,30 +41,46 @@ import '@styles/ternary-lab.css';
         </div>
         <div class="model-control-grid">
           <label class="field-group model-field" for="model-select">
-            <span class="field-label">Modelo ternario</span>
+            <span class="field-label">Modelo global del sistema ternario</span>
             <select id="model-select">
               <option value="complete">Solubilidad sólida completa</option>
               <option value="partial" selected>Solubilidad sólida parcial</option>
-              <option value="limited">Solubilidad sólida muy limitada</option>
+              <option value="insoluble">Insolubilidad en estado sólido</option>
             </select>
-            <small id="model-description">Soluciones sólidas terminales α, β y γ con regiones de coexistencia entre ellas.</small>
+            <small id="model-description">El modelo seleccionado gobierna el volumen y las tres caras binarias.</small>
           </label>
           <div class="field-group composition-field">
-            <div class="field-heading"><label for="composition-a-slider">Componente A</label><output id="composition-a-output">34 %</output></div>
-            <input id="composition-a-slider" type="range" min="0" max="100" step="1" value="34" />
+            <div class="field-heading"><label for="composition-a-slider">Componente A</label><output id="composition-a-output">58 %</output></div>
+            <input id="composition-a-slider" type="range" min="0" max="100" step="1" value="58" />
             <div class="range-endpoints"><span>0 %</span><span>100 %</span></div>
           </div>
           <div class="field-group composition-field">
-            <div class="field-heading"><label for="composition-b-slider">Componente B</label><output id="composition-b-output">33 %</output></div>
-            <input id="composition-b-slider" type="range" min="0" max="100" step="1" value="33" />
+            <div class="field-heading"><label for="composition-b-slider">Componente B</label><output id="composition-b-output">22 %</output></div>
+            <input id="composition-b-slider" type="range" min="0" max="100" step="1" value="22" />
             <div class="range-endpoints"><span>0 %</span><span>100 %</span></div>
           </div>
           <div class="composition-total-card">
             <span>Componente C</span>
-            <strong id="composition-c-output">33 %</strong>
+            <strong id="composition-c-output">20 %</strong>
             <small>C = 100 % − A − B</small>
           </div>
         </div>
+        <section class="binary-edge-controls binary-uniform-controls" aria-labelledby="binary-edge-title">
+          <div class="binary-edge-heading">
+            <div>
+              <span class="eyebrow">Correspondencia de las caras verticales</span>
+              <h3 id="binary-edge-title">Un mismo comportamiento en AB, BC y CA</h3>
+              <p>Las tres parejas binarias heredan el modelo seleccionado arriba. Al cambiar entre solubilidad total, parcial e insolubilidad, cambian juntas las tres caras y el volumen ternario.</p>
+            </div>
+            <span class="binary-edge-badge" id="binary-uniform-summary">Modelo uniforme</span>
+          </div>
+          <div class="binary-edge-grid binary-edge-readonly">
+            <div class="binary-edge-card"><strong>AB</strong><span>Plano A–B</span><small>Hereda el modelo ternario</small></div>
+            <div class="binary-edge-card"><strong>BC</strong><span>Plano B–C</span><small>Hereda el modelo ternario</small></div>
+            <div class="binary-edge-card"><strong>CA</strong><span>Plano C–A</span><small>Hereda el modelo ternario</small></div>
+          </div>
+          <p class="binary-edge-note">Las caras no se configuran por separado. Las curvas liquidus, solidus y solvus de cada pareja deben corresponder al mismo tipo de solubilidad que el interior del diagrama ternario.</p>
+        </section>
         <div class="composition-equation"><span>Composición global:</span><strong>X<sub>A</sub> + X<sub>B</sub> + X<sub>C</sub> = 1</strong><span>Arrastra el punto en el corte 2D o activa el modo de selección sobre el plano basal 3D.</span></div>
         <div class="surface-toggles" role="group" aria-label="Capas visibles en el diagrama tridimensional">
           <span>Capas visibles:</span>
@@ -72,6 +88,7 @@ import '@styles/ternary-lab.css';
           <label><input id="show-solidus" type="checkbox" checked /> Superficie solidus</label>
           <label><input id="show-solvus" type="checkbox" checked /> Superficies solvus</label>
           <label><input id="show-phase-volumes" type="checkbox" checked /> Volúmenes de campos de fase</label>
+          <label><input id="show-binary-faces" type="checkbox" checked /> Diagramas binarios en las caras</label>
         </div>
       </section>
 
@@ -81,11 +98,11 @@ import '@styles/ternary-lab.css';
             <span class="eyebrow">02 · Recorrido térmico</span>
             <h2 id="thermal-title">Calentamiento, fusión y solidificación</h2>
           </div>
-          <output id="temperature-output" class="temperature-readout">1180 °C</output>
+          <output id="temperature-output" class="temperature-readout">950 °C</output>
         </div>
         <div class="temperature-slider-row">
           <span>300 °C</span>
-          <input id="temperature-slider" type="range" min="300" max="1600" step="5" value="1180" aria-label="Temperatura del plano de corte" />
+          <input id="temperature-slider" type="range" min="300" max="1600" step="5" value="950" aria-label="Temperatura del plano de corte" />
           <span>1600 °C</span>
         </div>
         <div class="thermal-actions">
@@ -167,8 +184,8 @@ import '@styles/ternary-lab.css';
         </article>
         <article class="explanation-card">
           <span class="eyebrow">Límites del prototipo</span>
-          <h3>Visualización antes de CALPHAD</h3>
-          <p>Las regiones volumétricas se reconstruyen a partir de una malla tetraédrica del prisma y de sus interfaces entre campos de fase. Las superficies liquidus, solidus y solvus son mallas 3D independientes. Las geometrías son esquemáticas: no sustituyen un cálculo de equilibrio ni predicen una microestructura real.</p>
+          <h3>Topología de un ternario eutéctico con solubilidad parcial</h3>
+          <p>El modelo de referencia contiene tres superficies liquidus primarias curvas, una por cada solución sólida terminal (α, β y γ). Las superficies se encuentran por pares a lo largo de tres valles que parten de los eutécticos binarios e₁, e₂ y e₃ y convergen en el eutéctico ternario Q. Por debajo se representan regiones terminales y superficies solvus esquemáticas. La geometría describe esta topología de forma didáctica; todavía no es un cálculo termodinámico.</p>
           <p class="next-stage-note">Siguiente etapa: cargar bases termodinámicas y calcular secciones isotérmicas de sistemas reales.</p>
         </article>
       </section>
