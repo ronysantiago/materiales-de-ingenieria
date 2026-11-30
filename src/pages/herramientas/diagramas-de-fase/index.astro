@@ -27,7 +27,7 @@ import '@styles/ternary-lab.css';
         <span class="notice-icon">i</span>
         <div>
           <strong>Modelo didáctico esquemático</strong>
-          <p>Los campos, superficies y fracciones se generan con reglas ilustrativas para aprender la geometría y la lectura de sistemas ternarios. No son datos CALPHAD ni representan una aleación real. La microestructura es una representación visual, no una simulación cinética.</p>
+          <p>La escena WebGL representa envolventes de los campos de fase mediante una malla tetraédrica. Puedes explorar el prisma, seleccionar una composición sobre su base y desplazar un corte isotérmico. Los modelos A–B–C son esquemáticos: no son datos CALPHAD ni representan una aleación real.</p>
         </div>
       </section>
 
@@ -65,12 +65,13 @@ import '@styles/ternary-lab.css';
             <small>C = 100 % − A − B</small>
           </div>
         </div>
-        <div class="composition-equation"><span>Composición global:</span><strong>X<sub>A</sub> + X<sub>B</sub> + X<sub>C</sub> = 1</strong><span>Selecciona un punto directamente en el corte triangular.</span></div>
+        <div class="composition-equation"><span>Composición global:</span><strong>X<sub>A</sub> + X<sub>B</sub> + X<sub>C</sub> = 1</strong><span>Arrastra el punto en el corte 2D o activa el modo de selección sobre el plano basal 3D.</span></div>
         <div class="surface-toggles" role="group" aria-label="Capas visibles en el diagrama tridimensional">
           <span>Capas visibles:</span>
           <label><input id="show-liquidus" type="checkbox" checked /> Superficie liquidus</label>
           <label><input id="show-solidus" type="checkbox" checked /> Superficie solidus</label>
           <label><input id="show-solvus" type="checkbox" checked /> Superficies solvus</label>
+          <label><input id="show-phase-volumes" type="checkbox" checked /> Volúmenes de campos de fase</label>
         </div>
       </section>
 
@@ -102,21 +103,25 @@ import '@styles/ternary-lab.css';
       <div class="lab-workspace">
         <section class="visual-panel panel-3d" aria-labelledby="volume-title">
           <div class="visual-panel-heading">
-            <div><span class="eyebrow">03 · Vista espacial</span><h2 id="volume-title">Diagrama ternario 3D</h2></div>
+            <div><span class="eyebrow">03 · Vista espacial</span><h2 id="volume-title">Diagrama ternario 3D · Campos volumétricos</h2></div>
             <button type="button" id="reset-view" class="icon-lab-button" title="Restablecer vista">↺ <span>Restablecer</span></button>
           </div>
           <div class="canvas-stage canvas-stage-3d">
-            <canvas id="ternary-3d-canvas" aria-label="Prisma ternario tridimensional interactivo con superficies liquidus y solidus y plano de corte isotérmico"></canvas>
-            <div class="canvas-legend-overlay"><span><i class="legend-dot legend-liquidus"></i> Liquidus</span><span><i class="legend-dot legend-solidus"></i> Solidus</span><span><i class="legend-dot legend-solvus"></i> Solvus</span><span><i class="legend-dot legend-slice"></i> Corte isotérmico</span></div>
+            <canvas id="ternary-3d-canvas" aria-label="Escena WebGL tridimensional del prisma ternario con campos volumétricos de fase, superficies liquidus y solidus, superficies solvus y plano de corte isotérmico"></canvas>
+            <div class="scene-selection-control">
+              <button type="button" id="select-composition-mode" class="scene-selection-button" aria-pressed="false">Seleccionar aleación en la base</button>
+              <span id="selection-mode-hint">Activa la selección para mover la aleación sobre el plano basal.</span>
+            </div>
+            <div class="canvas-legend-overlay"><span><i class="legend-dot legend-volume"></i> Volúmenes de fase</span><span><i class="legend-dot legend-liquidus"></i> Liquidus</span><span><i class="legend-dot legend-solidus"></i> Solidus</span><span><i class="legend-dot legend-solvus"></i> Solvus</span><span><i class="legend-dot legend-slice"></i> Corte isotérmico</span></div>
           </div>
-          <div class="canvas-instructions"><span>↔ Arrastra para rotar</span><span>Rueda para acercar o alejar</span><span>El plano permanece paralelo a la base</span></div>
+          <div class="canvas-instructions"><span>↔ Arrastra para orbitar</span><span>Rueda para acercar o alejar</span><span>Mayús + arrastre para desplazar</span><span>Arrastra el punto en el corte 2D para cambiar composición</span><span>Activa selección 3D para arrastrar sobre la base</span></div>
         </section>
 
         <div class="side-visuals">
           <section class="visual-panel slice-panel" aria-labelledby="slice-title">
             <div class="visual-panel-heading compact-heading"><div><span class="eyebrow">04 · Intersección</span><h2 id="slice-title">Corte isotérmico</h2></div><span class="mini-temperature" id="slice-temperature">T constante</span></div>
             <p class="panel-intro">Vista 2D del plano horizontal. Haz clic dentro del triángulo para elegir la composición global.</p>
-            <canvas id="ternary-slice-canvas" aria-label="Corte triangular isotérmico. Haz clic para seleccionar una composición."></canvas>
+            <canvas id="ternary-slice-canvas" aria-label="Corte triangular isotérmico. Arrastra dentro del triángulo para seleccionar una composición."></canvas>
             <div class="slice-axis-labels"><span>A: 100 %</span><span>Composición B–C</span><span>B: 100 %</span></div>
           </section>
 
@@ -163,7 +168,7 @@ import '@styles/ternary-lab.css';
         <article class="explanation-card">
           <span class="eyebrow">Límites del prototipo</span>
           <h3>Visualización antes de CALPHAD</h3>
-          <p>Las superficies liquidus y solidus tienen inclinaciones definidas artificialmente. Las regiones α, β y γ ilustran solubilidad completa, parcial o muy limitada; no sustituyen un cálculo de equilibrio ni predicen la microestructura real.</p>
+          <p>Las regiones volumétricas se reconstruyen a partir de una malla tetraédrica del prisma y de sus interfaces entre campos de fase. Las superficies liquidus, solidus y solvus son mallas 3D independientes. Las geometrías son esquemáticas: no sustituyen un cálculo de equilibrio ni predicen una microestructura real.</p>
           <p class="next-stage-note">Siguiente etapa: cargar bases termodinámicas y calcular secciones isotérmicas de sistemas reales.</p>
         </article>
       </section>
