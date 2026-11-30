@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createBinaryDiagramFaces } from './binary-diagrams-3d.js';
 import {
   TEMPERATURE_MIN,
   TEMPERATURE_MAX,
@@ -17,12 +18,18 @@ import {
   phaseState,
   terminalSolvusThreshold,
   temperatureToHeight,
-  compositionFromBasalCoordinates
+  compositionFromBasalCoordinates,
+  ternaryPatchComposition,
+  ternaryPatchTemperature,
+  ternaryValleyTemperature,
+  ternaryBinaryEutecticComposition,
+  ternaryEutectic,
+  PARTIAL_SYSTEM
 } from './ternary-model.js';
 
 const COMPOSITION_SUBDIVISIONS = 24;
 const TEMPERATURE_LAYERS = 30;
-const PHASE_ORDER = ['L', 'α', 'β', 'γ'];
+const PHASE_ORDER = ['L', 'A', 'B', 'C', 'α', 'β', 'γ'];
 const WORLD = {
   A: new THREE.Vector3(-1, 0, -0.58),
   B: new THREE.Vector3(1, 0, -0.58),
@@ -478,6 +485,304 @@ function addSolvus(group, modelId) {
   }
 }
 
+
+const PRIMARY_SURFACE_COLORS = {
+  'α': 0x39b7c5, 'β': 0x9b7bd0, 'γ': 0xe7835c,
+  A: 0x39b7c5, B: 0x9b7bd0, C: 0xe7835c
+};
+const PARTIAL_PHASES = ['α', 'β', 'γ'];
+const PARTIAL_SYSTEM_SOLVUS_TOP = PARTIAL_SYSTEM.eutectic.temperature;
+
+function primaryPhases(modelId) {
+  return modelId === 'insoluble' ? ['A', 'B', 'C'] : PARTIAL_PHASES;
+}
+
+function makePrimaryPatchGeometry(modelId, phase, temperatureAt, subdivisions = 42) {
+  const positions = [];
+  const indices = [];
+  const row = subdivisions + 1;
+  for (let j = 0; j <= subdivisions; j += 1) {
+    const v = j / subdivisions;
+    for (let i = 0; i <= subdivisions; i += 1) {
+      const u = i / subdivisions;
+      const composition = ternaryPatchComposition(modelId, phase, u, v);
+      const temperature = temperatureAt(composition, u, v);
+      const point = compositionToVector(composition, temperature);
+      positions.push(point.x, point.y, point.z);
+    }
+  }
+  for (let j = 0; j < subdivisions; j += 1) {
+    for (let i = 0; i < subdivisions; i += 1) {
+      const a = j * row + i;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  return makeIndexedGeometry(positions, indices);
+}
+
+function makePrimaryVolumeGeometry(modelId, phase, subdivisions = 28) {
+  const top = [];
+  const bottom = [];
+  const indices = [];
+  const row = subdivisions + 1;
+  const count = row * row;
+  for (let j = 0; j <= subdivisions; j += 1) {
+    const v = j / subdivisions;
+    for (let i = 0; i <= subdivisions; i += 1) {
+      const u = i / subdivisions;
+      const composition = ternaryPatchComposition(modelId, phase, u, v);
+      const liquidus = ternaryPatchTemperature(modelId, phase, u, v);
+      const solidus = Math.min(solidusTemperature(modelId, composition), liquidus - 0.35);
+      const topPoint = compositionToVector(composition, liquidus);
+      const bottomPoint = compositionToVector(composition, solidus);
+      top.push(topPoint.x, topPoint.y, topPoint.z);
+      bottom.push(bottomPoint.x, bottomPoint.y, bottomPoint.z);
+    }
+  }
+  const positions = [...top, ...bottom];
+  const addQuad = (a, b, c, d) => indices.push(a, b, c, b, d, c);
+  for (let j = 0; j < subdivisions; j += 1) {
+    for (let i = 0; i < subdivisions; i += 1) {
+      const a = j * row + i;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      addQuad(a, b, c, d);
+      addQuad(count + a, count + c, count + b, count + d);
+    }
+  }
+  const addWall = (topA, topB) => {
+    const bottomA = count + topA;
+    const bottomB = count + topB;
+    indices.push(topA, bottomA, topB, topB, bottomA, bottomB);
+  };
+  for (let i = 0; i < subdivisions; i += 1) {
+    addWall(i, i + 1);
+    addWall(subdivisions * row + i, subdivisions * row + i + 1);
+    addWall(i * row, (i + 1) * row);
+    addWall(i * row + subdivisions, (i + 1) * row + subdivisions);
+  }
+  return makeIndexedGeometry(positions, indices);
+}
+
+function addPrimaryVolumes(group, modelId) {
+  for (const phase of primaryPhases(modelId)) {
+    const geometry = makePrimaryVolumeGeometry(modelId, phase);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({
+      color: PRIMARY_SURFACE_COLORS[phase], roughness: 0.5, metalness: 0.015,
+      transparent: true, opacity: 0.105, depthWrite: false, side: THREE.DoubleSide
+    }));
+    mesh.name = `Volumen primario de ${phase} · modelo ${modelId}`;
+    mesh.renderOrder = 1;
+    group.add(mesh);
+  }
+}
+
+function addPrimaryIsotherms(group, modelId, phase, subdivisions = 36) {
+  const systemEutectic = ternaryEutectic(modelId).temperature;
+  const levels = [systemEutectic + 70, systemEutectic + 150, systemEutectic + 250, systemEutectic + 350, systemEutectic + 450, systemEutectic + 550, systemEutectic + 650];
+  const segmentsByLevel = new Map(levels.map((level) => [level, []]));
+  const pointAt = (u, v) => {
+    const composition = ternaryPatchComposition(modelId, phase, u, v);
+    const temperature = ternaryPatchTemperature(modelId, phase, u, v);
+    return { p: compositionToVector(composition, temperature), t: temperature };
+  };
+  const addCrossings = (level, vertices) => {
+    const hits = [];
+    for (let edge = 0; edge < 3; edge += 1) {
+      const a = vertices[edge];
+      const b = vertices[(edge + 1) % 3];
+      if ((a.t < level && b.t > level) || (a.t > level && b.t < level)) {
+        const denominator = a.t - b.t;
+        if (Math.abs(denominator) < 1e-9) continue;
+        const ratio = clamp((a.t - level) / denominator, 0, 1);
+        hits.push(a.p.clone().lerp(b.p, ratio));
+      }
+    }
+    if (hits.length >= 2) segmentsByLevel.get(level).push(hits[0], hits[1]);
+  };
+  for (let j = 0; j < subdivisions; j += 1) {
+    for (let i = 0; i < subdivisions; i += 1) {
+      const u0 = i / subdivisions, u1 = (i + 1) / subdivisions;
+      const v0 = j / subdivisions, v1 = (j + 1) / subdivisions;
+      const p00 = pointAt(u0, v0), p10 = pointAt(u1, v0);
+      const p01 = pointAt(u0, v1), p11 = pointAt(u1, v1);
+      for (const level of levels) {
+        addCrossings(level, [p00, p10, p01]);
+        addCrossings(level, [p10, p11, p01]);
+      }
+    }
+  }
+  for (const [level, points] of segmentsByLevel) {
+    if (!points.length) continue;
+    const lines = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: 0xf5fbff, transparent: true, opacity: 0.24, depthTest: true })
+    );
+    lines.name = `Isotermas ${phase} · ${level} °C`;
+    lines.renderOrder = 7;
+    group.add(lines);
+  }
+}
+
+function addPrimaryLiquidusSurfaces(group, modelId) {
+  for (const phase of primaryPhases(modelId)) {
+    const geometry = makePrimaryPatchGeometry(modelId, phase, (_composition, u, v) => ternaryPatchTemperature(modelId, phase, u, v), 48);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({
+      color: PRIMARY_SURFACE_COLORS[phase], roughness: 0.32, metalness: 0.035,
+      clearcoat: 0.48, transparent: true, opacity: 0.74, depthWrite: false, side: THREE.DoubleSide
+    }));
+    mesh.name = `Superficie liquidus primaria ${phase}`;
+    mesh.renderOrder = 5;
+    group.add(mesh);
+    const boundary = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 20), new THREE.LineBasicMaterial({
+      color: PRIMARY_SURFACE_COLORS[phase], transparent: true, opacity: 0.85, depthTest: true
+    }));
+    boundary.name = `Contorno liquidus ${phase}`;
+    boundary.renderOrder = 10;
+    group.add(boundary);
+    addPrimaryIsotherms(group, modelId, phase, 34);
+  }
+}
+
+function addPrimarySolidusSurfaces(group, modelId) {
+  for (const phase of primaryPhases(modelId)) {
+    const geometry = makePrimaryPatchGeometry(modelId, phase, (composition) => solidusTemperature(modelId, composition), 38);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({
+      color: PRIMARY_SURFACE_COLORS[phase], roughness: 0.48, transparent: true,
+      opacity: 0.25, depthWrite: false, side: THREE.DoubleSide
+    }));
+    mesh.name = `Superficie solidus ${phase}`;
+    mesh.renderOrder = 4;
+    group.add(mesh);
+  }
+}
+
+function localToGlobalComposition(phase, local) {
+  if (phase === 'α') return normalizeComposition(...local);
+  if (phase === 'β') return normalizeComposition(local[2], local[0], local[1]);
+  return normalizeComposition(local[1], local[2], local[0]);
+}
+
+function addPartialSolvusSurfaces(group) {
+  const temperatureSteps = 26;
+  const ratioSteps = 42;
+  for (const phase of PARTIAL_PHASES) {
+    const positions = [];
+    const indices = [];
+    const row = ratioSteps + 1;
+    for (let k = 0; k <= temperatureSteps; k += 1) {
+      const temperature = TEMPERATURE_MIN + (PARTIAL_SYSTEM_SOLVUS_TOP - TEMPERATURE_MIN) * k / temperatureSteps;
+      const threshold = terminalSolvusThreshold('partial', temperature);
+      for (let j = 0; j <= ratioSteps; j += 1) {
+        const ratio = j / ratioSteps;
+        const composition = localToGlobalComposition(phase, [threshold, (1 - threshold) * ratio, (1 - threshold) * (1 - ratio)]);
+        const point = compositionToVector(composition, temperature);
+        positions.push(point.x, point.y, point.z);
+      }
+    }
+    for (let k = 0; k < temperatureSteps; k += 1) {
+      for (let j = 0; j < ratioSteps; j += 1) {
+        const a = k * row + j, b = a + 1, c = a + row, d = c + 1;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    const geometry = makeIndexedGeometry(positions, indices);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({
+      color: PRIMARY_SURFACE_COLORS[phase], roughness: 0.4, metalness: 0.02,
+      transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide
+    }));
+    mesh.name = `Superficie solvus ${phase}`;
+    mesh.renderOrder = 6;
+    group.add(mesh);
+  }
+}
+
+function makePointMarker(position, color, radius = 0.043) {
+  const marker = new THREE.Mesh(new THREE.SphereGeometry(radius, 18, 14), new THREE.MeshStandardMaterial({
+    color, emissive: color, emissiveIntensity: 0.18, roughness: 0.3
+  }));
+  marker.position.copy(position);
+  return marker;
+}
+
+function makeSceneLabel(text, color = '#f4f8fb') {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320; canvas.height = 112;
+  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.font = '700 54px system-ui, sans-serif';
+  context.textAlign = 'center'; context.textBaseline = 'middle';
+  context.fillStyle = color; context.shadowColor = 'rgba(4, 18, 29, .85)'; context.shadowBlur = 10;
+  context.fillText(text, canvas.width / 2, canvas.height / 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
+  sprite.scale.set(0.42, 0.147, 1);
+  return sprite;
+}
+
+function addPrimaryEutecticValleys(group, modelId) {
+  const phases = primaryPhases(modelId);
+  const valleys = [
+    { pair: 'AB', phase: phases[0], label: 'e₁', color: 0xf7d28c, offset: new THREE.Vector3(0.00, 0.10, -0.06) },
+    { pair: 'BC', phase: phases[1], label: 'e₂', color: 0xc7b5ee, offset: new THREE.Vector3(0.08, 0.10, 0.02) },
+    { pair: 'CA', phase: phases[2], label: 'e₃', color: 0xf3b09a, offset: new THREE.Vector3(-0.08, 0.10, 0.02) }
+  ];
+  for (const valley of valleys) {
+    const points = [];
+    for (let step = 0; step <= 96; step += 1) {
+      const s = step / 96;
+      const composition = ternaryPatchComposition(modelId, valley.phase, 1, s);
+      const temperature = ternaryValleyTemperature(modelId, valley.pair, s);
+      points.push(compositionToVector(composition, temperature));
+    }
+    const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 112, 0.012, 7, false), new THREE.MeshStandardMaterial({
+      color: valley.color, emissive: valley.color, emissiveIntensity: 0.16, roughness: 0.34
+    }));
+    tube.name = `Valle eutéctico ${valley.label}–Q · ${modelId}`;
+    tube.renderOrder = 12;
+    group.add(tube);
+
+    const composition = ternaryBinaryEutecticComposition(modelId, valley.pair);
+    const binaryPoint = compositionToVector(composition, ternaryValleyTemperature(modelId, valley.pair, 0));
+    group.add(makePointMarker(binaryPoint, valley.color, 0.055));
+    const binaryLabel = makeSceneLabel(valley.label, '#fff3d8');
+    binaryLabel.position.copy(binaryPoint).add(valley.offset);
+    binaryLabel.scale.set(0.25, 0.17, 1);
+    group.add(binaryLabel);
+  }
+
+  const pureLabels = [
+    { composition: [1, 0, 0], label: 'a', offset: new THREE.Vector3(-0.13, 0.13, -0.04) },
+    { composition: [0, 1, 0], label: 'b', offset: new THREE.Vector3(0.13, 0.13, -0.04) },
+    { composition: [0, 0, 1], label: 'c', offset: new THREE.Vector3(0.02, 0.14, 0.12) }
+  ];
+  for (const item of pureLabels) {
+    const temperature = liquidusTemperature(modelId, item.composition);
+    const point = compositionToVector(item.composition, temperature);
+    group.add(makePointMarker(point, 0xe9f2f7, 0.048));
+    const label = makeSceneLabel(item.label, '#f5fbff');
+    label.position.copy(point).add(item.offset);
+    label.scale.set(0.24, 0.16, 1);
+    group.add(label);
+  }
+
+  const ternary = ternaryEutectic(modelId);
+  const q = compositionToVector(ternary.composition, ternary.temperature);
+  const marker = makePointMarker(q, 0xfff0a6, 0.07);
+  marker.name = 'Punto eutéctico ternario Q';
+  group.add(marker);
+  const qLabel = makeSceneLabel('Q', '#fff0a6');
+  qLabel.position.copy(q).add(new THREE.Vector3(0.11, 0.16, 0.04));
+  qLabel.scale.set(0.28, 0.18, 1);
+  group.add(qLabel);
+}
+
 function buildCompositionCells(subdivisions) {
   const cells = [];
   const edgeMap = new Map();
@@ -522,7 +827,8 @@ function buildIsothermalSlice(modelId, temperature, composition, group) {
   const boundaryPositions = [];
   const yOffset = 0.016;
   for (const cell of cells) {
-    const phaseKey = canonicalPhaseKey(phaseState(modelId, cell.center, temperature).phases);
+    const cellState = phaseState(modelId, cell.center, temperature);
+    const phaseKey = canonicalPhaseKey(cellState.phases);
     const points = cell.compositions.map((comp) => compositionToVector(comp, temperature));
     points.forEach((point) => { point.y += yOffset; });
     const positions = positionsByKey.get(phaseKey) ?? [];
@@ -532,7 +838,9 @@ function buildIsothermalSlice(modelId, temperature, composition, group) {
     for (let edge = 0; edge < 3; edge += 1) {
       const neighborIndex = cell.neighbors[edge];
       if (neighborIndex === null || cell.index > neighborIndex) continue;
-      const neighborKey = canonicalPhaseKey(phaseState(modelId, cells[neighborIndex].center, temperature).phases);
+      const neighborCenter = cells[neighborIndex].center;
+      const neighborState = phaseState(modelId, neighborCenter, temperature);
+      const neighborKey = canonicalPhaseKey(neighborState.phases);
       if (neighborKey !== phaseKey) {
         const next = (edge + 1) % 3;
         const p = points[edge], q = points[next];
@@ -625,11 +933,13 @@ export function createTernary3DView(canvas, options = {}) {
 
   const staticFrame = new THREE.Group(); scene.add(staticFrame); addTrianglePrismFrame(staticFrame);
   const volumeGroup = new THREE.Group(); const surfaceGroup = new THREE.Group();
+  const binaryFaceGroup = new THREE.Group();
   const sliceGroup = new THREE.Group(); const basalMarkerGroup = new THREE.Group();
-  scene.add(volumeGroup, surfaceGroup, sliceGroup, basalMarkerGroup);
+  scene.add(binaryFaceGroup, volumeGroup, surfaceGroup, sliceGroup, basalMarkerGroup);
 
   let currentModel = null;
-  let currentOptions = { showLiquidus: true, showSolidus: true, showSolvus: true, showPhaseVolumes: true };
+  let currentBinaryModel = null;
+  let currentOptions = { showLiquidus: true, showSolidus: true, showSolvus: true, showPhaseVolumes: true, showBinaryFaces: true };
   let compositionHandler = typeof options.onCompositionChange === 'function' ? options.onCompositionChange : () => {};
   let selectionMode = false;
   let selecting = false;
@@ -672,20 +982,41 @@ export function createTernary3DView(canvas, options = {}) {
 
   function applyVisibility() {
     volumeGroup.visible = currentOptions.showPhaseVolumes !== false;
+    binaryFaceGroup.visible = currentOptions.showBinaryFaces !== false;
+    const applyBinaryCurveVisibility = (object) => {
+      if (!object.name) return;
+      const name = object.name.toLowerCase();
+      if (name.includes('liquidus')) object.visible = currentOptions.showLiquidus;
+      else if (name.includes('solidus') || name.includes('eutéctica')) object.visible = currentOptions.showSolidus;
+      else if (name.includes('solvus')) object.visible = currentOptions.showSolvus;
+    };
+    binaryFaceGroup.traverse(applyBinaryCurveVisibility);
     for (const child of surfaceGroup.children) {
-      if (child.name.includes('liquidus')) child.visible = currentOptions.showLiquidus;
-      else if (child.name.includes('solidus')) child.visible = currentOptions.showSolidus;
-      else if (child.name.includes('solvus')) child.visible = currentOptions.showSolvus;
+      if (child.name.toLowerCase().includes('liquidus')) child.visible = currentOptions.showLiquidus;
+      else if (child.name.toLowerCase().includes('solidus')) child.visible = currentOptions.showSolidus;
+      else if (child.name.toLowerCase().includes('solvus')) child.visible = currentOptions.showSolvus;
     }
   }
 
   function buildModel(modelId) {
     disposeGroup(volumeGroup); disposeGroup(surfaceGroup);
-    addPhaseVolumes(volumeGroup, modelId);
-    addSurface(surfaceGroup, modelId, 'liquidus');
-    addSurface(surfaceGroup, modelId, 'solidus');
-    addSolvus(surfaceGroup, modelId);
+    if (modelId === 'partial' || modelId === 'insoluble') {
+      // En los modelos eutécticos, las tres superficies primarias se construyen
+      // con el mismo tipo de solubilidad en AB, BC y CA.
+      addPrimaryVolumes(volumeGroup, modelId);
+      addPrimaryLiquidusSurfaces(surfaceGroup, modelId);
+      addPrimarySolidusSurfaces(surfaceGroup, modelId);
+      if (modelId === 'partial') addPartialSolvusSurfaces(surfaceGroup);
+      addPrimaryEutecticValleys(surfaceGroup, modelId);
+    } else {
+      addPhaseVolumes(volumeGroup, modelId);
+      addSurface(surfaceGroup, modelId, 'liquidus');
+      addSurface(surfaceGroup, modelId, 'solidus');
+    }
     currentModel = modelId;
+    disposeGroup(binaryFaceGroup);
+    binaryFaceGroup.add(createBinaryDiagramFaces(modelId, WORLD, VOLUME_HEIGHT));
+    currentBinaryModel = modelId;
     applyVisibility();
   }
 
@@ -703,9 +1034,9 @@ export function createTernary3DView(canvas, options = {}) {
     animationFrame = window.requestAnimationFrame(render);
   }
 
-  function update({ modelId, temperature, composition, showLiquidus = true, showSolidus = true, showSolvus = true, showPhaseVolumes = true }) {
-    currentOptions = { showLiquidus, showSolidus, showSolvus, showPhaseVolumes };
-    if (currentModel !== modelId) buildModel(modelId);
+  function update({ modelId, temperature, composition, showLiquidus = true, showSolidus = true, showSolvus = true, showPhaseVolumes = true, showBinaryFaces = true }) {
+    currentOptions = { showLiquidus, showSolidus, showSolvus, showPhaseVolumes, showBinaryFaces };
+    if (currentModel !== modelId || currentBinaryModel !== modelId) buildModel(modelId);
     applyVisibility();
     updateSlice(modelId, temperature, composition);
   }
@@ -775,7 +1106,7 @@ export function createTernary3DView(canvas, options = {}) {
       canvas.removeEventListener('pointermove', onSelectionPointerMove, true);
       canvas.removeEventListener('pointerup', onSelectionPointerEnd, true);
       canvas.removeEventListener('pointercancel', onSelectionPointerEnd, true);
-      disposeGroup(volumeGroup); disposeGroup(surfaceGroup); disposeGroup(sliceGroup); disposeGroup(basalMarkerGroup); disposeGroup(staticFrame);
+      disposeGroup(binaryFaceGroup); disposeGroup(volumeGroup); disposeGroup(surfaceGroup); disposeGroup(sliceGroup); disposeGroup(basalMarkerGroup); disposeGroup(staticFrame);
       renderer.dispose(); renderer.forceContextLoss();
     }
   };

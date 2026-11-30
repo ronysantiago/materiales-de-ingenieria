@@ -1,5 +1,4 @@
 import { createTernary3DView } from './ternary-3d-view.js';
-
 import {
   TEMPERATURE_MIN,
   TEMPERATURE_MAX,
@@ -33,8 +32,8 @@ export function initTernaryLab() {
 
   const state = {
     model: 'partial',
-    temperature: 1180,
-    composition: [0.34, 0.33, 0.33],
+    temperature: 950,
+    composition: [0.58, 0.22, 0.20],
     direction: 'cooling',
     speed: 32,
     playing: false,
@@ -42,11 +41,17 @@ export function initTernaryLab() {
     showLiquidus: true,
     showSolidus: true,
     showSolvus: true,
-    showPhaseVolumes: true
+    showPhaseVolumes: true,
+    showBinaryFaces: true
   };
 
+  function stateAtComposition(composition, temperature) {
+    // phaseState aplica el modelo ternario seleccionado también en las aristas AB, BC y CA.
+    return phaseState(state.model, composition, temperature);
+  }
+
   function currentState() {
-    return phaseState(state.model, state.composition, state.temperature);
+    return stateAtComposition(state.composition, state.temperature);
   }
 
   function resizeCanvas(canvas, ctx, targetHeight) {
@@ -101,8 +106,8 @@ export function initTernaryLab() {
         compositions.reduce((sum, value) => sum + value[1], 0),
         compositions.reduce((sum, value) => sum + value[2], 0)
       );
-      const equilibrium = phaseState(state.model, center, state.temperature);
-      const key = ['L', 'α', 'β', 'γ'].filter((phase) => equilibrium.phases.includes(phase)).join('+');
+      const equilibrium = stateAtComposition(center, state.temperature, 0.025);
+      const key = ['L', 'A', 'B', 'C', 'α', 'β', 'γ'].filter((phase) => equilibrium.phases.includes(phase)).join('+');
       const color = PHASE_COLORS[key] ?? '#8c98a5';
       const points = compositions.map(pointMapper);
       triangles.push({ points, key, color, depth: points.reduce((sum, point) => sum + (point.depth ?? 0), 0) / 3 });
@@ -166,7 +171,8 @@ export function initTernaryLab() {
       showLiquidus: state.showLiquidus,
       showSolidus: state.showSolidus,
       showSolvus: state.showSolvus,
-      showPhaseVolumes: state.showPhaseVolumes
+      showPhaseVolumes: state.showPhaseVolumes,
+      showBinaryFaces: state.showBinaryFaces
     });
   }
 
@@ -465,10 +471,15 @@ export function initTernaryLab() {
     $('solidus-value').textContent = `${Math.round(result.solidus)} °C`;
     $('solid-fraction-value').textContent = `${Math.round(result.solidFraction * 100)} %`;
     $('solid-fraction-bar').style.width = `${result.solidFraction * 100}%`;
-    $('phase-explanation').textContent = result.regionDescription;
-    $('model-description').textContent = TERNARY_MODELS[state.model].description;
-    $('show-solvus').disabled = state.model === 'complete';
-    $('show-solvus').closest('label').style.opacity = state.model === 'complete' ? '0.48' : '1';
+    const edgeNote = result.edge
+      ? ` Sistema binario ${result.edge}: fracción ${Math.round(result.binaryComposition * 100)} % del componente final de la cara.`
+      : '';
+    $('phase-explanation').textContent = `${result.regionDescription}${edgeNote}`;
+    $('model-description').textContent = `${TERNARY_MODELS[state.model].description} El mismo modelo se aplica al interior y a las tres caras AB, BC y CA.`;
+    const uniformSummary = $('binary-uniform-summary');
+    if (uniformSummary) uniformSummary.textContent = `AB · BC · CA: ${TERNARY_MODELS[state.model].shortLabel}`;
+    $('show-solvus').disabled = state.model !== 'partial';
+    $('show-solvus').closest('label').style.opacity = state.model !== 'partial' ? '0.48' : '1';
     $('micro-caption').textContent = result.solidFraction <= 0
       ? 'Estado líquido: no hay granos sólidos; el material se encuentra fundido en el esquema.'
       : result.solidFraction >= 1
@@ -507,9 +518,8 @@ export function initTernaryLab() {
 
   $('model-select').addEventListener('change', (event) => {
     state.model = event.target.value;
-    const liq = liquidusTemperature(state.model, state.composition);
-    const sol = solidusTemperature(state.model, state.composition);
-    state.temperature = (liq + sol) / 2;
+    const selectedState = currentState();
+    state.temperature = (selectedState.liquidus + selectedState.solidus) / 2;
     stopPlayback();
     renderAll();
   });
@@ -524,6 +534,7 @@ export function initTernaryLab() {
   $('show-solidus').addEventListener('change', (event) => { state.showSolidus = event.target.checked; draw3D(); });
   $('show-solvus').addEventListener('change', (event) => { state.showSolvus = event.target.checked; draw3D(); });
   $('show-phase-volumes').addEventListener('change', (event) => { state.showPhaseVolumes = event.target.checked; draw3D(); });
+  $('show-binary-faces').addEventListener('change', (event) => { state.showBinaryFaces = event.target.checked; draw3D(); });
 
   $('speed-slider').addEventListener('input', (event) => {
     state.speed = Number(event.target.value);
@@ -577,9 +588,8 @@ export function initTernaryLab() {
 
   $('reset-temperature').addEventListener('click', () => {
     stopPlayback();
-    const liq = liquidusTemperature(state.model, state.composition);
-    const sol = solidusTemperature(state.model, state.composition);
-    state.temperature = (liq + sol) / 2;
+    const current = currentState();
+    state.temperature = (current.liquidus + current.solidus) / 2;
     renderAll();
   });
 
@@ -639,7 +649,7 @@ export function initTernaryLab() {
   }, { once: true });
 
   // Iniciar en un estado bifásico/pastoso para mostrar la funcionalidad del plano.
-  const initialLiquidus = liquidusTemperature(state.model, state.composition);
+  const initialLiquidus = currentState().liquidus;
   state.temperature = initialLiquidus - 72;
   $('temperature-slider').min = String(TEMPERATURE_MIN);
   $('temperature-slider').max = String(TEMPERATURE_MAX);
